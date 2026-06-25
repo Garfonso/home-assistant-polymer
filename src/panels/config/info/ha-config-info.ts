@@ -212,31 +212,37 @@ class HaConfigInfo extends LitElement {
                 >
               </ha-list-item-button>
 
-              <!-- IoB - documentation/credits/community/license links removed
-              ${PAGES.map(
-                (page) => html`
-                  <ha-list-item-button
-                    .href=${documentationUrl(this.hass, page.path)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <div
-                      slot="start"
-                      class="icon-background"
-                      style=${`background-color: ${page.iconColor};`}
-                    >
-                      <ha-svg-icon .path=${page.iconPath}></ha-svg-icon>
-                    </div>
-                    <span slot="headline">
-                      ${this.hass.localize(
-                        `ui.panel.config.info.items.${page.name}`
-                      )}
-                    </span>
-                    <ha-svg-icon slot="end" .path=${mdiOpenInNew}></ha-svg-icon>
-                  </ha-list-item-button>
-                `
-              )}
-              -->
+              ${
+                // IoB - doc/credits/community/license links removed (disabled, kept for merges)
+                false
+                  ? PAGES.map(
+                      (page) => html`
+                        <ha-list-item-button
+                          .href=${documentationUrl(this.hass, page.path)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <div
+                            slot="start"
+                            class="icon-background"
+                            style=${`background-color: ${page.iconColor};`}
+                          >
+                            <ha-svg-icon .path=${page.iconPath}></ha-svg-icon>
+                          </div>
+                          <span slot="headline">
+                            ${this.hass.localize(
+                              `ui.panel.config.info.items.${page.name}`
+                            )}
+                          </span>
+                          <ha-svg-icon
+                            slot="end"
+                            .path=${mdiOpenInNew}
+                          ></ha-svg-icon>
+                        </ha-list-item-button>
+                      `
+                    )
+                  : nothing
+              }
             </ha-list-base>
             ${customUiList.length
               ? html`

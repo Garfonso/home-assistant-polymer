@@ -359,7 +359,7 @@ class HaConfigDashboard extends SubscribeMixin(LitElement) {
                   </ha-card>
                 `
           )}
-          <!-- IoB - remove tip. ha-tip>${this._tip}</ha-tip -->
+          <!-- IoB - tip removed (was: ha-tip with this._tip) -->
         </ha-config-section>
       </ha-top-app-bar-fixed>
     `;
