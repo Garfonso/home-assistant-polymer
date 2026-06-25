@@ -1,3 +1,4 @@
+import { ContextProvider } from "@lit/context";
 import type { HassEntities, HassEntity } from "home-assistant-js-websocket";
 import {
   applyThemesOnElement,
@@ -6,6 +7,17 @@ import {
 import { fireEvent } from "../common/dom/fire_event";
 import { computeFormatFunctions } from "../common/translations/entity-state";
 import { computeLocalize } from "../common/translations/localize";
+import {
+  apiContext,
+  configContext,
+  connectionContext,
+  formattersContext,
+  internationalizationContext,
+  registriesContext,
+  uiContext,
+} from "../data/context";
+import { updateHassGroups } from "../data/context/updateContext";
+import type { IconCategory } from "../data/icons";
 import type { EntityRegistryDisplayEntry } from "../data/entity/entity_registry";
 import {
   DateFormat,
@@ -20,6 +32,7 @@ import { getLocalLanguage, getTranslation } from "../util/common-translation";
 import { demoConfig } from "./demo_config";
 import { demoPanels } from "./demo_panels";
 import { demoServices } from "./demo_services";
+import { ENTITY_COMPONENT_ICONS } from "./entity_component_icons";
 import { getEntity } from "./entities/registry";
 import type { EntityInput } from "./entities/types";
 
@@ -32,6 +45,12 @@ type MockRestCallback = (
   path: string,
   parameters: Record<string, any> | undefined
 ) => any;
+
+interface MockGetIconsMessage {
+  type: "frontend/get_icons";
+  category: IconCategory;
+  integration?: string;
+}
 
 export interface MockHomeAssistant extends HomeAssistant {
   mockEntities: any;
@@ -49,6 +68,14 @@ export interface MockHomeAssistant extends HomeAssistant {
     ) => Awaited<ReturnType<T>>
   );
   mockAPI(path: string | RegExp, callback: MockRestCallback);
+  // Register a loader that is run (once) the first time an unmocked WS command
+  // or REST path matching `shouldLoad` is received, allowing mocks to be
+  // code-split into a dynamically imported chunk. The loader registers the
+  // missing mocks; the command is then retried.
+  mockLazyLoad(
+    shouldLoad: (commandOrPath: string) => boolean,
+    loader: () => Promise<unknown>
+  );
   mockEvent(event);
   mockTheme(theme: Record<string, string> | null);
   formatEntityState(stateObj: HassEntity, state?: string): string;
@@ -69,15 +96,68 @@ export interface MockHomeAssistant extends HomeAssistant {
 export const provideHass = (
   elements,
   overrideData: Partial<HomeAssistant> = {},
-  setHassProperty = false
+  setHassProperty = false,
+  // Opt-in to providing the grouped Lit contexts (config, formatters, api, …)
+  // that the real app's root element provides via `contextMixin`. Needed for
+  // gallery demos that render context-consuming components (e.g. the climate
+  // temperature control) without the full app shell.
+  provideContexts = false
 ): MockHomeAssistant => {
   elements = ensureArray(elements);
   // Can happen because we store sidebar, more info etc on hass.
   const baseEl = () => elements[0];
   const hass = (): MockHomeAssistant => baseEl().hass;
 
+  const contextProviders = provideContexts
+    ? {
+        registries: new ContextProvider(baseEl(), {
+          context: registriesContext,
+        }),
+        internationalization: new ContextProvider(baseEl(), {
+          context: internationalizationContext,
+        }),
+        api: new ContextProvider(baseEl(), { context: apiContext }),
+        connection: new ContextProvider(baseEl(), {
+          context: connectionContext,
+        }),
+        ui: new ContextProvider(baseEl(), { context: uiContext }),
+        config: new ContextProvider(baseEl(), { context: configContext }),
+        formatters: new ContextProvider(baseEl(), {
+          context: formattersContext,
+        }),
+      }
+    : undefined;
+
+  const updateContextProviders = (newHass: HomeAssistant) => {
+    if (!contextProviders) {
+      return;
+    }
+    (
+      Object.keys(contextProviders) as (keyof typeof contextProviders)[]
+    ).forEach((group) => {
+      const provider = contextProviders[group];
+      provider.setValue(
+        (updateHassGroups[group] as (h: HomeAssistant, v?: any) => any)(
+          newHass,
+          provider.value
+        )
+      );
+    });
+  };
+
   const wsCommands = {};
   const restResponses: [string | RegExp, MockRestCallback][] = [];
+
+  // Optional loader to lazily register mocks on first matching unmocked command.
+  let lazyMatcher: ((commandOrPath: string) => boolean) | undefined;
+  let lazyLoader: (() => Promise<unknown>) | undefined;
+  let lazyLoaderPromise: Promise<unknown> | undefined;
+  const ensureLazyLoaded = () => {
+    if (!lazyLoaderPromise) {
+      lazyLoaderPromise = lazyLoader!();
+    }
+    return lazyLoaderPromise;
+  };
   const eventListeners: Record<string, ((event) => void)[]> = {};
   const entities = {};
   let localResources: Resources = {};
@@ -147,8 +227,7 @@ export const provideHass = (
       hass().entities,
       hass().devices,
       hass().areas,
-      hass().floors,
-      [] // numericDeviceClasses
+      hass().floors
     );
     hass().updateHass({
       formatEntityState,
@@ -230,7 +309,11 @@ export const provideHass = (
         }
       },
       sendMessagePromise: async (msg) => {
-        const callback = wsCommands[msg.type];
+        let callback = wsCommands[msg.type];
+        if (!callback && lazyMatcher?.(msg.type)) {
+          await ensureLazyLoaded();
+          callback = wsCommands[msg.type];
+        }
         return callback
           ? callback(msg, hass())
           : Promise.reject({
@@ -239,7 +322,11 @@ export const provideHass = (
             });
       },
       subscribeMessage: async (onChange, msg) => {
-        const callback = wsCommands[msg.type];
+        let callback = wsCommands[msg.type];
+        if (!callback && lazyMatcher?.(msg.type)) {
+          await ensureLazyLoaded();
+          callback = wsCommands[msg.type];
+        }
         return callback
           ? callback(msg, hass(), onChange)
           : Promise.reject({
@@ -335,9 +422,16 @@ export const provideHass = (
       }
     },
     async callApi(method, path, parameters) {
-      const response = restResponses.find(([resPath]) =>
-        typeof resPath === "string" ? path === resPath : resPath.test(path)
-      );
+      const findResponse = () =>
+        restResponses.find(([resPath]) =>
+          typeof resPath === "string" ? path === resPath : resPath.test(path)
+        );
+
+      let response = findResponse();
+      if (!response && lazyMatcher?.(path)) {
+        await ensureLazyLoaded();
+        response = findResponse();
+      }
 
       return response
         ? response[1](hass(), method, path, parameters)
@@ -355,6 +449,7 @@ export const provideHass = (
       elements.forEach((el) => {
         el.hass = newHass;
       });
+      updateContextProviders(newHass);
     },
     updateStates,
     updateTranslations,
@@ -366,6 +461,10 @@ export const provideHass = (
     addEntities,
     mockWS(type, callback) {
       wsCommands[type] = callback;
+    },
+    mockLazyLoad(shouldLoad, loader) {
+      lazyMatcher = shouldLoad;
+      lazyLoader = loader;
     },
     mockAPI,
     mockEvent(event) {
@@ -412,8 +511,16 @@ export const provideHass = (
         value: value !== null ? value : (stateObj.attributes[attribute] ?? ""),
       },
     ],
+    formatEntityName: (stateObj, type) =>
+      typeof type === "string"
+        ? type
+        : (stateObj.attributes.friendly_name ?? stateObj.entity_id),
     ...overrideData,
   };
+
+  hassObj.mockWS("frontend/get_icons", ({ category }: MockGetIconsMessage) => ({
+    resources: category === "entity_component" ? ENTITY_COMPONENT_ICONS : {},
+  }));
 
   // Set hass if required
   if (setHassProperty) {

@@ -168,7 +168,6 @@ export class HuiEntityEditor extends LitElement {
                       ></ha-svg-icon>
                     </div>
                     <ha-entity-picker
-                      .hass=${this.hass}
                       .value=${entityConf.entity}
                       .index=${index}
                       .entityFilter=${this.entityFilter}
@@ -180,7 +179,6 @@ export class HuiEntityEditor extends LitElement {
             </div>
           </ha-sortable>`}
       <ha-entity-picker
-        .hass=${this.hass}
         .entityFilter=${this.entityFilter}
         @value-changed=${this._addEntity}
         add-button
@@ -246,6 +244,11 @@ export class HuiEntityEditor extends LitElement {
     }
     .entity ha-entity-picker {
       flex-grow: 1;
+    }
+    ha-entity-picker:is([add-button]) {
+      display: block;
+      margin-inline-start: var(--ha-space-1);
+      margin-bottom: var(--ha-space-1);
     }
     ha-md-list {
       gap: 8px;

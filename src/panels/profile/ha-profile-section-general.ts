@@ -98,7 +98,6 @@ class HaProfileSectionGeneral extends LitElement {
       <hass-tabs-subpage
         main-page
         .hass=${this.hass}
-        .narrow=${this.narrow}
         .tabs=${profileSections}
         .route=${this.route}
       >
@@ -157,7 +156,7 @@ class HaProfileSectionGeneral extends LitElement {
               <ha-button
                 slot="end"
                 appearance="plain"
-                size="small"
+                size="s"
                 @click=${this._customizeSidebar}
               >
                 ${this.hass.localize(

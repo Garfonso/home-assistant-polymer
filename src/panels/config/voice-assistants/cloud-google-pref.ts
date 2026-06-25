@@ -72,7 +72,6 @@ export class CloudGooglePref extends LitElement {
         <h1 class="card-header">
           <voice-assistant-brand-icon
             .voiceAssistantId=${"cloud.google_assistant"}
-            .hass=${this.hass}
           >
           </voice-assistant-brand-icon
           >${this.hass.localize("ui.panel.config.cloud.account.google.title")}
@@ -227,7 +226,7 @@ export class CloudGooglePref extends LitElement {
           ? html`<div class="card-actions">
               <ha-button
                 appearance="plain"
-                size="small"
+                size="s"
                 href="/config/voice-assistants/expose?assistants=cloud.google_assistant&historyBack"
               >
                 ${manualConfig

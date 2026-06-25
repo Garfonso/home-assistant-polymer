@@ -217,7 +217,6 @@ export class EntityVoiceSettings extends SubscribeMixin(LitElement) {
                 <voice-assistant-brand-icon
                   slot="start"
                   .voiceAssistantId=${key}
-                  .hass=${this.hass}
                 >
                 </voice-assistant-brand-icon>
                 <span slot="headline">${voiceAssistants[key].name}</span>
@@ -304,7 +303,6 @@ export class EntityVoiceSettings extends SubscribeMixin(LitElement) {
               ></ha-switch>
             </ha-md-list-item>
             <ha-aliases-editor
-              .hass=${this.hass}
               .aliases=${(this._aliases ?? this.entry.aliases).filter(
                 (a): a is string => a !== null
               )}
