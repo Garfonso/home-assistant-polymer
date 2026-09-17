@@ -1,3 +1,4 @@
+import "@home-assistant/webawesome/dist/components/skeleton/skeleton";
 import { consume } from "@lit/context";
 import type { HassConfig } from "home-assistant-js-websocket";
 import { css, html, LitElement, nothing } from "lit";
@@ -9,6 +10,8 @@ import { consumeLocalize } from "../../../common/decorators/consume-context-entr
 import { transform } from "../../../common/decorators/transform";
 import { supportsFeature } from "../../../common/entity/supports-feature";
 import type { LocalizeFunc } from "../../../common/translations/localize";
+import { sanitizeHttpUrl } from "../../../common/url/sanitize-http-url";
+import "../../../components/animation/ha-fade-in";
 import "../../../components/buttons/ha-progress-button";
 import "../../../components/ha-alert";
 import "../../../components/ha-button";
@@ -90,7 +93,11 @@ class MoreInfoUpdate extends LitElement {
 
   @state() private _markdownLoading = true;
 
+  @state() private _backupConfigLoading = true;
+
   @state() private _backupConfig?: BackupConfig;
+
+  @state() private _createBackupLoading = true;
 
   @state() private _createBackup = false;
 
@@ -104,6 +111,8 @@ class MoreInfoUpdate extends LitElement {
       // ignore error, because user will get a manual backup option
       // eslint-disable-next-line no-console
       console.error(err);
+    } finally {
+      this._backupConfigLoading = false;
     }
   }
 
@@ -114,6 +123,7 @@ class MoreInfoUpdate extends LitElement {
       // for home assistant and OS updates
       if (this._isHaOrOsUpdate(type)) {
         this._createBackup = config.core_backup_before_update;
+        this._createBackupLoading = false;
         return;
       }
 
@@ -124,6 +134,9 @@ class MoreInfoUpdate extends LitElement {
       // ignore error, because user can still set the config
       // eslint-disable-next-line no-console
       console.error(err);
+      this._createBackup = false;
+    } finally {
+      this._createBackupLoading = false;
     }
   }
 
@@ -139,8 +152,7 @@ class MoreInfoUpdate extends LitElement {
   }
 
   private _computeCreateBackupTexts():
-    | { title: string; description?: string }
-    | undefined {
+    { title: string; description?: string } | undefined {
     if (
       !this.stateObj ||
       !supportsFeature(this.stateObj, UpdateEntityFeature.BACKUP)
@@ -153,6 +165,10 @@ class MoreInfoUpdate extends LitElement {
       : "generic";
 
     if (this._isHaOrOsUpdate(updateType)) {
+      if (this._backupConfigLoading) {
+        return undefined;
+      }
+
       const isBackupConfigValid =
         !!this._backupConfig &&
         !!this._backupConfig.automatic_backups_configured &&
@@ -233,23 +249,28 @@ class MoreInfoUpdate extends LitElement {
     }
 
     const createBackupTexts = this._computeCreateBackupTexts();
+    const releaseUrl = sanitizeHttpUrl(this.stateObj.attributes.release_url);
 
     return html`
       <div class="content">
         <div class="summary">
-          ${this.stateObj.attributes.in_progress
-            ? supportsFeature(this.stateObj, UpdateEntityFeature.PROGRESS) &&
-              this.stateObj.attributes.update_percentage !== null
-              ? html`<ha-progress-bar
-                  loading
-                  .value=${this.stateObj.attributes.update_percentage}
-                ></ha-progress-bar>`
-              : html`<ha-progress-bar indeterminate></ha-progress-bar>`
-            : nothing}
+          ${
+            this.stateObj.attributes.in_progress
+              ? supportsFeature(this.stateObj, UpdateEntityFeature.PROGRESS) &&
+                this.stateObj.attributes.update_percentage !== null
+                ? html`<ha-progress-bar
+                    loading
+                    .value=${this.stateObj.attributes.update_percentage}
+                  ></ha-progress-bar>`
+                : html`<ha-progress-bar indeterminate></ha-progress-bar>`
+              : nothing
+          }
           <h3>${this.stateObj.attributes.title}</h3>
-          ${this._error
-            ? html`<ha-alert alert-type="error">${this._error}</ha-alert>`
-            : nothing}
+          ${
+            this._error
+              ? html`<ha-alert alert-type="error">${this._error}</ha-alert>`
+              : nothing
+          }
           <div class="row">
             <div class="key">
               ${this._formatters.formatEntityAttributeName(
@@ -258,8 +279,10 @@ class MoreInfoUpdate extends LitElement {
               )}
             </div>
             <div class="value">
-              ${this.stateObj.attributes.installed_version ??
-              this._localize("state.default.unavailable")}
+              ${
+                this.stateObj.attributes.installed_version ??
+                this._localize("state.default.unavailable")
+              }
             </div>
           </div>
           <div class="row">
@@ -270,115 +293,136 @@ class MoreInfoUpdate extends LitElement {
               )}
             </div>
             <div class="value">
-              ${this.stateObj.attributes.latest_version ??
-              this._localize("state.default.unavailable")}
+              ${
+                this.stateObj.attributes.latest_version ??
+                this._localize("state.default.unavailable")
+              }
             </div>
           </div>
 
-          ${this.stateObj.attributes.release_url
-            ? html`<div class="row">
-                <div class="key">
-                  <a
-                    href=${this.stateObj.attributes.release_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    ${this._localize(
-                      "ui.dialogs.more_info_control.update.release_announcement"
-                    )}
-                  </a>
-                </div>
-              </div>`
-            : nothing}
+          ${
+            releaseUrl
+              ? html`<div class="row">
+                  <div class="key">
+                    <a href=${releaseUrl} target="_blank" rel="noreferrer">
+                      ${this._localize(
+                        "ui.dialogs.more_info_control.update.release_announcement"
+                      )}
+                    </a>
+                  </div>
+                </div>`
+              : nothing
+          }
         </div>
-        ${supportsFeature(this.stateObj!, UpdateEntityFeature.RELEASE_NOTES) &&
-        !this._error
-          ? this._releaseNotes === undefined
-            ? html`
-                <hr />
-                ${this._markdownLoading ? this._renderLoader() : nothing}
-              `
-            : this._releaseNotes
+        ${
+          supportsFeature(this.stateObj!, UpdateEntityFeature.RELEASE_NOTES) &&
+          !this._error
+            ? this._releaseNotes === undefined
+              ? html`
+                  <hr />
+                  ${this._markdownLoading ? this._renderLoader() : nothing}
+                `
+              : this._releaseNotes
+                ? html`
+                    <hr />
+                    <ha-markdown
+                      @content-resize=${this._markdownLoaded}
+                      .content=${this._releaseNotes}
+                      class=${this._markdownLoading ? "hidden" : ""}
+                    ></ha-markdown>
+                    ${this._markdownLoading ? this._renderLoader() : nothing}
+                  `
+                : nothing
+            : this.stateObj.attributes.release_summary
               ? html`
                   <hr />
                   <ha-markdown
                     @content-resize=${this._markdownLoaded}
-                    .content=${this._releaseNotes}
+                    .content=${this.stateObj.attributes.release_summary}
                     class=${this._markdownLoading ? "hidden" : ""}
                   ></ha-markdown>
                   ${this._markdownLoading ? this._renderLoader() : nothing}
                 `
               : nothing
-          : this.stateObj.attributes.release_summary
-            ? html`
-                <hr />
-                <ha-markdown
-                  @content-resize=${this._markdownLoaded}
-                  .content=${this.stateObj.attributes.release_summary}
-                  class=${this._markdownLoading ? "hidden" : ""}
-                ></ha-markdown>
-                ${this._markdownLoading ? this._renderLoader() : nothing}
-              `
-            : nothing}
+        }
       </div>
       <div class="footer">
-        ${createBackupTexts
-          ? html`
-              <ha-row-item>
-                <span slot="headline">${createBackupTexts.title}</span>
-                ${createBackupTexts.description
-                  ? html`
-                      <span slot="supporting-text">
-                        ${createBackupTexts.description}
-                      </span>
-                    `
-                  : nothing}
-                <ha-switch
-                  slot="end"
-                  .checked=${this._createBackup}
-                  @change=${this._createBackupChanged}
-                  .disabled=${updateIsInstalling(this.stateObj)}
-                ></ha-switch>
-              </ha-row-item>
-            `
-          : nothing}
+        ${
+          createBackupTexts || this._backupConfigLoading
+            ? html`
+                <ha-row-item
+                  .headline=${createBackupTexts ? createBackupTexts.title : undefined}
+                  .supportingText=${createBackupTexts ? createBackupTexts.description : undefined}
+                >
+                  ${
+                    !createBackupTexts
+                      ? html`<ha-fade-in slot="headline" .delay=${500}
+                          ><wa-skeleton effect="sheen"></wa-skeleton
+                        ></ha-fade-in>`
+                      : nothing
+                  }
+                  ${
+                    this._createBackupLoading
+                      ? html`<ha-fade-in
+                          class="skeleton-end"
+                          slot="end"
+                          .delay=${500}
+                          ><wa-skeleton effect="sheen"></wa-skeleton
+                        ></ha-fade-in>`
+                      : html`<ha-switch
+                          slot="end"
+                          .checked=${this._createBackup}
+                          @change=${this._createBackupChanged}
+                          .disabled=${updateIsInstalling(this.stateObj)}
+                        ></ha-switch>`
+                  }
+                </ha-row-item>
+              `
+            : nothing
+        }
         <div class="actions">
-          ${this.stateObj.state === BINARY_STATE_OFF &&
-          this.stateObj.attributes.skipped_version
-            ? html`
-                <ha-button
-                  appearance="plain"
-                  @click=${this._handleClearSkipped}
-                >
-                  ${this._localize(
-                    "ui.dialogs.more_info_control.update.clear_skipped"
-                  )}
-                </ha-button>
-              `
-            : html`
-                <ha-button
-                  appearance="plain"
-                  @click=${this._handleSkip}
-                  .disabled=${latestVersionIsSkipped(this.stateObj) ||
-                  this.stateObj.state === BINARY_STATE_OFF ||
-                  updateIsInstalling(this.stateObj)}
-                >
-                  ${this._localize("ui.dialogs.more_info_control.update.skip")}
-                </ha-button>
-              `}
-          ${supportsFeature(this.stateObj, UpdateEntityFeature.INSTALL)
-            ? html`
-                <ha-button
-                  @click=${this._handleInstall}
-                  .loading=${updateIsInstalling(this.stateObj)}
-                  .disabled=${updateButtonIsDisabled(this.stateObj)}
-                >
-                  ${this._localize(
-                    "ui.dialogs.more_info_control.update.update"
-                  )}
-                </ha-button>
-              `
-            : nothing}
+          ${
+            this.stateObj.state === BINARY_STATE_OFF &&
+            this.stateObj.attributes.skipped_version
+              ? html`
+                  <ha-button
+                    appearance="plain"
+                    @click=${this._handleClearSkipped}
+                  >
+                    ${this._localize(
+                      "ui.dialogs.more_info_control.update.clear_skipped"
+                    )}
+                  </ha-button>
+                `
+              : html`
+                  <ha-button
+                    appearance="plain"
+                    @click=${this._handleSkip}
+                    .disabled=${
+                      latestVersionIsSkipped(this.stateObj) ||
+                      this.stateObj.state === BINARY_STATE_OFF ||
+                      updateIsInstalling(this.stateObj)
+                    }
+                  >
+                    ${this._localize("ui.dialogs.more_info_control.update.skip")}
+                  </ha-button>
+                `
+          }
+          ${
+            supportsFeature(this.stateObj, UpdateEntityFeature.INSTALL)
+              ? html`
+                  <ha-button
+                    @click=${this._handleInstall}
+                    .loading=${updateIsInstalling(this.stateObj)}
+                    .disabled=${updateButtonIsDisabled(this.stateObj)}
+                  >
+                    ${this._localize(
+                      "ui.dialogs.more_info_control.update.update"
+                    )}
+                  </ha-button>
+                `
+              : nothing
+          }
         </div>
       </div>
     `;
@@ -397,19 +441,34 @@ class MoreInfoUpdate extends LitElement {
       this._fetchReleaseNotes();
     }
     if (supportsFeature(this.stateObj!, UpdateEntityFeature.BACKUP)) {
-      this._fetchEntitySources().then(() => {
-        const type = getUpdateType(this.stateObj!, this._entitySources!);
-        if (
-          isComponentLoaded(this._config, "hassio") &&
-          ["addon", "home_assistant", "home_assistant_os"].includes(type)
-        ) {
-          this._fetchUpdateBackupConfig(type);
-        }
+      this._fetchEntitySources()
+        .then(() => {
+          const type = getUpdateType(this.stateObj!, this._entitySources!);
+          if (
+            isComponentLoaded(this._config, "hassio") &&
+            ["addon", "home_assistant", "home_assistant_os"].includes(type)
+          ) {
+            this._fetchUpdateBackupConfig(type);
+          } else {
+            this._createBackupLoading = false;
+          }
 
-        if (this._isHaOrOsUpdate(type)) {
-          this._fetchBackupConfig();
-        }
-      });
+          if (this._isHaOrOsUpdate(type)) {
+            this._fetchBackupConfig();
+          } else {
+            this._backupConfigLoading = false;
+          }
+        })
+        .catch((err) => {
+          // ignore error, because the generic backup option remains available
+          // eslint-disable-next-line no-console
+          console.error(err);
+          this._createBackupLoading = false;
+          this._backupConfigLoading = false;
+        });
+    } else {
+      this._createBackupLoading = false;
+      this._backupConfigLoading = false;
     }
   }
 
@@ -567,6 +626,11 @@ class MoreInfoUpdate extends LitElement {
       height: 80px;
       box-sizing: border-box;
       padding-bottom: var(--ha-space-4);
+    }
+    .skeleton-end {
+      width: 48px;
+      height: 24px;
+      display: block;
     }
   `;
 }

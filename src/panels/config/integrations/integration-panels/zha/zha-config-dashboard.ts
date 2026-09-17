@@ -14,11 +14,14 @@ import type { CSSResultGroup, PropertyValues, TemplateResult } from "lit";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators";
 import { isComponentLoaded } from "../../../../../common/config/is_component_loaded";
+import type { HASSDomCurrentTargetEvent } from "../../../../../common/dom/fire_event";
 import { navigate } from "../../../../../common/navigate";
 import { animationStyles } from "../../../../../resources/theme/animations.globals";
 import "../../../../../components/ha-alert";
 import "../../../../../components/ha-button";
 import "../../../../../components/ha-card";
+import "../../../../../components/buttons/ha-progress-button";
+import type { HaProgressButton } from "../../../../../components/buttons/ha-progress-button";
 
 import "../../../../../components/ha-icon-next";
 import "../../../../../components/ha-md-list";
@@ -67,6 +70,8 @@ class ZHAConfigDashboard extends LitElement {
 
   @state() private _error?: string;
 
+  @state() private _generatingBackup = false;
+
   protected firstUpdated(changedProperties: PropertyValues<this>) {
     super.firstUpdated(changedProperties);
     if (!this.hass) {
@@ -96,7 +101,7 @@ class ZHAConfigDashboard extends LitElement {
           .hass=${this.hass}
           .narrow=${this.narrow}
           .header=${this.hass.localize("ui.panel.config.zha.network.caption")}
-          back-path="/config"
+          back-path="/config/connectivity"
         >
           <div class="loading">
             <ha-spinner></ha-spinner>
@@ -124,7 +129,7 @@ class ZHAConfigDashboard extends LitElement {
         .hass=${this.hass}
         .narrow=${this.narrow}
         .header=${this.hass.localize("ui.panel.config.zha.network.caption")}
-        back-path="/config"
+        back-path="/config/connectivity"
         has-fab
       >
         <div class="container">
@@ -146,9 +151,11 @@ class ZHAConfigDashboard extends LitElement {
   private _renderNetworkStatus(deviceOnline: boolean, totalDevices: number) {
     return html`
       <ha-card class="content network-status">
-        ${this._error
-          ? html`<ha-alert alert-type="error">${this._error}</ha-alert>`
-          : nothing}
+        ${
+          this._error
+            ? html`<ha-alert alert-type="error">${this._error}</ha-alert>`
+            : nothing
+        }
         <div class="card-content">
           <div class="heading">
             <div class="icon ${deviceOnline ? "success" : "error"}">
@@ -167,12 +174,14 @@ class ZHAConfigDashboard extends LitElement {
                 )}
               </small>
               <small class="offline">
-                ${this._asyncDataLoaded && this._offlineDevices > 0
-                  ? html`(${this.hass.localize(
-                      "ui.panel.config.zha.configuration_page.devices_offline",
-                      { count: this._offlineDevices }
-                    )})`
-                  : nothing}
+                ${
+                  this._asyncDataLoaded && this._offlineDevices > 0
+                    ? html`(${this.hass.localize(
+                        "ui.panel.config.zha.configuration_page.devices_offline",
+                        { count: this._offlineDevices }
+                      )})`
+                    : nothing
+                }
               </small>
             </div>
             <img
@@ -244,18 +253,22 @@ class ZHAConfigDashboard extends LitElement {
               ></ha-svg-icon>
               <div
                 slot="headline"
-                class=${this._asyncDataLoaded && this._totalGroups !== undefined
-                  ? "fade-in"
-                  : ""}
+                class=${
+                  this._asyncDataLoaded && this._totalGroups !== undefined
+                    ? "fade-in"
+                    : ""
+                }
               >
-                ${this._asyncDataLoaded && this._totalGroups !== undefined
-                  ? this.hass.localize(
-                      "ui.panel.config.zha.configuration_page.group_count",
-                      { count: this._totalGroups }
-                    )
-                  : this.hass.localize(
-                      "ui.panel.config.zha.groups.groups.caption"
-                    )}
+                ${
+                  this._asyncDataLoaded && this._totalGroups !== undefined
+                    ? this.hass.localize(
+                        "ui.panel.config.zha.configuration_page.group_count",
+                        { count: this._totalGroups }
+                      )
+                    : this.hass.localize(
+                        "ui.panel.config.zha.groups.groups.caption"
+                      )
+                }
               </div>
               <ha-icon-next slot="end"></ha-icon-next>
             </ha-md-list-item>
@@ -315,9 +328,11 @@ class ZHAConfigDashboard extends LitElement {
                 >
                   <ha-svg-icon slot="start" .path=${mdiTune}></ha-svg-icon>
                   <div slot="headline">
-                    ${this.hass.localize(
-                      `component.zha.config_panel.${section}.title`
-                    ) || section}
+                    ${
+                      this.hass.localize(
+                        `component.zha.config_panel.${section}.title`
+                      ) || section
+                    }
                   </div>
                   <ha-icon-next slot="end"></ha-icon-next>
                 </ha-md-list-item>
@@ -345,17 +360,18 @@ class ZHAConfigDashboard extends LitElement {
                   "ui.panel.config.zha.configuration_page.download_backup_description"
                 )}
               </span>
-              <ha-button
+              <ha-progress-button
                 appearance="plain"
                 slot="end"
                 size="s"
+                .iconPath=${mdiDownload}
+                .progress=${this._generatingBackup}
                 @click=${this._createAndDownloadBackup}
               >
-                <ha-svg-icon .path=${mdiDownload} slot="start"></ha-svg-icon>
                 ${this.hass.localize(
                   "ui.panel.config.zha.configuration_page.download_backup_action"
                 )}
-              </ha-button>
+              </ha-progress-button>
             </ha-md-list-item>
             <ha-md-list-item>
               <span slot="headline">
@@ -398,30 +414,32 @@ class ZHAConfigDashboard extends LitElement {
     this._configuration = await fetchZHAConfiguration(this.hass!);
   }
 
-  private async _createAndDownloadBackup(): Promise<void> {
+  private async _createAndDownloadBackup(
+    ev: HASSDomCurrentTargetEvent<HaProgressButton>
+  ): Promise<void> {
+    // Captured up front: currentTarget is null once the first await resolves.
+    const button = ev.currentTarget;
     let backup_and_metadata: ZHANetworkBackupAndMetadata;
+
+    // Reading the backup from the coordinator can take 5-30 seconds.
+    this._generatingBackup = true;
 
     try {
       backup_and_metadata = await createZHANetworkBackup(this.hass!);
     } catch (err: any) {
+      button.actionError();
       showAlertDialog(this, {
-        title: "Failed to create backup",
+        title: this.hass.localize(
+          "ui.panel.config.zha.configuration_page.backup_failed"
+        ),
         text: err.message,
         warning: true,
       });
       return;
+    } finally {
+      this._generatingBackup = false;
     }
 
-    if (!backup_and_metadata.is_complete) {
-      await showAlertDialog(this, {
-        title: "Backup is incomplete",
-        text: "A backup has been created but it is incomplete and cannot be restored. This is a coordinator firmware limitation.",
-      });
-    }
-
-    const backupJSON: string =
-      "data:text/plain;charset=utf-8," +
-      encodeURIComponent(JSON.stringify(backup_and_metadata.backup, null, 4));
     const backupTime: Date = new Date(
       Date.parse(backup_and_metadata.backup.backup_time)
     );
@@ -431,7 +449,23 @@ class ZHAConfigDashboard extends LitElement {
       basename = `Incomplete ${basename}`;
     }
 
-    fileDownload(backupJSON, `${basename}.json`);
+    const blob = new Blob(
+      [JSON.stringify(backup_and_metadata.backup, null, 4)],
+      { type: "application/json" }
+    );
+    fileDownload(URL.createObjectURL(blob), `${basename}.json`);
+    button.actionSuccess();
+
+    if (!backup_and_metadata.is_complete) {
+      showAlertDialog(this, {
+        title: this.hass.localize(
+          "ui.panel.config.zha.configuration_page.backup_incomplete_title"
+        ),
+        text: this.hass.localize(
+          "ui.panel.config.zha.configuration_page.backup_incomplete_text"
+        ),
+      });
+    }
   }
 
   private _openOptionFlow() {
@@ -505,10 +539,6 @@ class ZHAConfigDashboard extends LitElement {
 
         ha-md-list-item {
           --md-item-overflow: visible;
-        }
-
-        ha-button[size="s"] ha-svg-icon {
-          --mdc-icon-size: 16px;
         }
 
         .network-status div.heading {

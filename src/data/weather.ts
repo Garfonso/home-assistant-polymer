@@ -149,6 +149,7 @@ export const weatherAttrIcons = {
   humidity: mdiWaterPercent,
   wind_bearing: mdiWeatherWindy,
   wind_speed: mdiWeatherWindy,
+  wind_gust_speed: mdiWeatherWindy,
   pressure: mdiGauge,
   temperature: mdiThermometer,
   uv_index: mdiSunWireless,
@@ -268,6 +269,7 @@ export const getWeatherUnit = (
       return (
         stateObj.attributes.temperature_unit || config.unit_system.temperature
       );
+    case "wind_gust_speed":
     case "wind_speed":
       return stateObj.attributes.wind_speed_unit || `${lengthUnit}/h`;
     case "cloud_coverage":
@@ -318,11 +320,16 @@ export const getSecondaryWeatherAttribute = (
   const roundedValue = round(value, 1);
 
   return html`
-    ${weatherAttrIcon
-      ? html`
-          <ha-svg-icon class="attr-icon" .path=${weatherAttrIcon}></ha-svg-icon>
-        `
-      : hass.localize(`ui.card.weather.attributes.${attribute}`)}
+    ${
+      weatherAttrIcon
+        ? html`
+            <ha-svg-icon
+              class="attr-icon"
+              .path=${weatherAttrIcon}
+            ></ha-svg-icon>
+          `
+        : hass.localize(`ui.card.weather.attributes.${attribute}`)
+    }
     ${hass.formatEntityAttributeValue(stateObj, attribute, roundedValue)}
   `;
 };
@@ -370,13 +377,17 @@ const getWeatherExtrema = (
   }
 
   return html`
-    ${tempHigh
-      ? formatEntityAttributeValue(stateObj, "temperature", tempHigh)
-      : ""}
+    ${
+      tempHigh
+        ? formatEntityAttributeValue(stateObj, "temperature", tempHigh)
+        : ""
+    }
     ${tempLow && tempHigh ? " / " : ""}
-    ${tempLow
-      ? formatEntityAttributeValue(stateObj, "temperature", tempLow)
-      : ""}
+    ${
+      tempLow
+        ? formatEntityAttributeValue(stateObj, "temperature", tempLow)
+        : ""
+    }
   `;
 };
 
@@ -562,9 +573,10 @@ export const getWeatherStateIcon = (
   if (userDefinedIcon) {
     return html`
       <div
-        style="background-size: cover;${styleMap({
+        style=${styleMap({
+          "background-size": "cover",
           "background-image": userDefinedIcon,
-        })}"
+        })}
       ></div>
     `;
   }
