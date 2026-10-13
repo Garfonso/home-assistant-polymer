@@ -1,5 +1,9 @@
 import type { HomeAssistant, HomeAssistantConfig } from "../types";
 
+const DOCUMENTATION_DOMAIN = "home-assistant.io";
+
+export const DOCUMENTATION_URL = `https://www.${DOCUMENTATION_DOMAIN}`;
+
 // IoB - accepts HomeAssistant or the migrated HomeAssistantConfig; both ignored except language.
 export const documentationUrl = (
   hass: HomeAssistant | HomeAssistantConfig,
@@ -11,3 +15,8 @@ export const documentationUrl = (
     language ? language.split("-")[0] || "en" : "en"
   }/adapters/adapterref/iobroker.lovelace/README.md#`;
 };
+
+export const documentationUrlForVersion = (version: string, path: string) =>
+  `https://${
+    version.includes("b") ? "rc" : version.includes("dev") ? "next" : "www"
+  }.${DOCUMENTATION_DOMAIN}${path}`;
