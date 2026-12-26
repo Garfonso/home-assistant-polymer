@@ -33,6 +33,11 @@ import {
   PERIOD_ENERGY,
   STATISTIC_CARD_DEFAULT_PERIOD,
 } from "../../cards/hui-statistic-card";
+import {
+  collectionKeyFromFormData,
+  collectionKeyToFormData,
+  energyCollectionKeySchema,
+} from "./energy-collection-key-schema";
 
 const cardConfigStruct = assign(
   baseLovelaceCardConfig,
@@ -150,13 +155,7 @@ export class HuiStatisticCardEditor
           type: "grid",
           schema: [
             ...(enableDateSelect
-              ? ([
-                  {
-                    type: "string",
-                    name: "collection_key",
-                    required: false,
-                  },
-                ] as HaFormSchema[])
+              ? ([energyCollectionKeySchema] as HaFormSchema[])
               : []),
             {
               name: "energy_date_selection",
@@ -195,7 +194,7 @@ export class HuiStatisticCardEditor
       return nothing;
     }
 
-    const data = this._config;
+    const data = collectionKeyToFormData(this._config);
 
     const schema = this._schema(
       this.hass.localize,
@@ -220,12 +219,14 @@ export class HuiStatisticCardEditor
       return;
     }
     this._metadata = (
-      await getStatisticMetadata(this.hass, [this._config.entity])
+      await getStatisticMetadata(this.hass.callWS, [this._config.entity])
     )[0];
   }
 
   private async _valueChanged(ev: CustomEvent) {
-    const config = { ...ev.detail.value } as StatisticCardConfig;
+    const config = collectionKeyFromFormData({
+      ...ev.detail.value,
+    } as StatisticCardConfig);
     Object.keys(config).forEach((k) => config[k] === "" && delete config[k]);
 
     if (
@@ -234,7 +235,7 @@ export class HuiStatisticCardEditor
       config.entity !== this._metadata?.statistic_id
     ) {
       const metadata = (
-        await getStatisticMetadata(this.hass!, [config.entity])
+        await getStatisticMetadata(this.hass!.callWS, [config.entity])
       )?.[0];
       if (metadata && !metadata.has_sum && config.stat_type === "change") {
         config.stat_type = "mean";
@@ -250,7 +251,7 @@ export class HuiStatisticCardEditor
 
     if (!config.stat_type && config.entity) {
       const metadata = (
-        await getStatisticMetadata(this.hass!, [config.entity])
+        await getStatisticMetadata(this.hass!.callWS, [config.entity])
       )?.[0];
       config.stat_type = metadata?.has_sum ? "change" : "mean";
     }

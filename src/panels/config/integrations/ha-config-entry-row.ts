@@ -8,6 +8,7 @@ import {
   mdiDotsVertical,
   mdiDownload,
   mdiHandExtendedOutline,
+  mdiHeartPulse,
   mdiPlayCircleOutline,
   mdiPlus,
   mdiProgressHelper,
@@ -24,6 +25,7 @@ import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators";
 import { classMap } from "lit/directives/class-map";
 import memoizeOne from "memoize-one";
+import { navigate } from "../../../common/navigate";
 import { copyToClipboard } from "../../../common/util/copy-clipboard";
 import "../../../components/ha-dropdown";
 import type { HaDropdownSelectEvent } from "../../../components/ha-dropdown";
@@ -47,6 +49,7 @@ import {
   updateConfigEntry,
 } from "../../../data/config_entries";
 import { groupDevicesByParent } from "../../../data/device/device_registry";
+import { showConfigEntryHealthDialog } from "./show-dialog-config-entry-health";
 import type { DiagnosticInfo } from "../../../data/diagnostics";
 import { getConfigEntryDiagnosticsDownloadUrl } from "../../../data/diagnostics";
 import type { EntityRegistryEntry } from "../../../data/entity/entity_registry";
@@ -76,6 +79,7 @@ import {
   type ConfigEntryData,
 } from "./ha-config-integration-page";
 import "./ha-config-sub-entry-row";
+import { offerMarketplaceUninstall } from "./offer-marketplace-uninstall";
 
 @customElement("ha-config-entry-row")
 export class HaConfigEntryRow extends LitElement {
@@ -154,7 +158,7 @@ export class HaConfigEntryRow extends LitElement {
     } else if (!allDevices.length && !allServices.length && entities.length) {
       statusLine.push(
         html`<a
-          href=${`/config/entities/?historyBack=1&config_entry=${item.entry_id}`}
+          href=${`/config/entities?historyBack=1&config_entry=${item.entry_id}`}
           >${this.hass.localize(
             "ui.panel.config.integrations.config_entry.entities",
             { count: entities.length }
@@ -183,6 +187,9 @@ export class HaConfigEntryRow extends LitElement {
             ? html`<ha-icon-button
                 class="expand-button ${classMap({ expanded: this._expanded })}"
                 .path=${mdiChevronDown}
+                .label=${this.hass.localize(
+                  this._expanded ? "ui.common.collapse" : "ui.common.expand"
+                )}
                 slot="start"
                 @click=${this._toggleExpand}
               ></ha-icon-button>`
@@ -251,7 +258,7 @@ export class HaConfigEntryRow extends LitElement {
                     href=${
                       allDevices.length === 1
                         ? `/config/devices/device/${allDevices[0].id}`
-                        : `/config/devices/dashboard?historyBack=1&config_entry=${item.entry_id}`
+                        : `/config/devices/dashboard?historyBack=1&config_entry=${item.entry_id}&status=disabled`
                     }
                   >
                     <ha-dropdown-item value="devices">
@@ -276,7 +283,7 @@ export class HaConfigEntryRow extends LitElement {
                     href=${
                       allServices.length === 1
                         ? `/config/devices/device/${allServices[0].id}`
-                        : `/config/devices/dashboard?historyBack=1&config_entry=${item.entry_id}`
+                        : `/config/devices/dashboard?historyBack=1&config_entry=${item.entry_id}&status=disabled`
                     }
                   >
                     <ha-dropdown-item value="services">
@@ -319,7 +326,7 @@ export class HaConfigEntryRow extends LitElement {
             ERROR_STATES.includes(item.state)
               ? html`
                   <a
-                    href=${`/config/logs?filter=${encodeURIComponent(item.domain)}`}
+                    href=${`/config/logs?search=${encodeURIComponent(item.domain)}`}
                   >
                     <ha-dropdown-item value="logs">
                       <ha-svg-icon
@@ -333,6 +340,12 @@ export class HaConfigEntryRow extends LitElement {
                 `
               : nothing
           }
+          <ha-dropdown-item value="health">
+            <ha-svg-icon slot="icon" .path=${mdiHeartPulse}></ha-svg-icon>
+            ${this.hass.localize(
+              "ui.panel.config.integrations.config_entry.health.menu"
+            )}
+          </ha-dropdown-item>
           ${
             !item.disabled_by &&
             RECOVERABLE_STATES.includes(item.state) &&
@@ -468,14 +481,13 @@ export class HaConfigEntryRow extends LitElement {
                             expanded: this._devicesExpanded,
                           })}"
                         >
-                          <ha-icon-button
-                            class="expand-button ${classMap({
+                          <ha-svg-icon
+                            class="expand-icon ${classMap({
                               expanded: this._devicesExpanded,
                             })}"
                             .path=${mdiChevronDown}
                             slot="start"
-                          >
-                          </ha-icon-button>
+                          ></ha-svg-icon>
                           <span slot="headline"
                             >${this.hass.localize(
                               "ui.panel.config.integrations.config_entry.devices_without_subentry"
@@ -555,6 +567,14 @@ export class HaConfigEntryRow extends LitElement {
     const value = ev.detail.item.value;
     if (value === "reload") {
       this._handleReload();
+      return;
+    }
+    if (value === "health") {
+      showConfigEntryHealthDialog(this, {
+        entry: this.data.entry,
+        entities: this._getEntities(),
+        manifest: this.manifest,
+      });
       return;
     }
     if (value === "rename") {
@@ -662,8 +682,13 @@ export class HaConfigEntryRow extends LitElement {
     const locale_key = result.require_restart
       ? "reload_restart_confirm"
       : "reload_confirm";
-    showAlertDialog(this, {
-      text: this.hass.localize(
+    // The row can move between sections when the entry state changes on reload
+    const host =
+      (this.isConnected
+        ? this
+        : document.querySelector<HTMLElement>("home-assistant")) ?? this;
+    showToast(host, {
+      message: this.hass.localize(
         `ui.panel.config.integrations.config_entry.${locale_key}`
       ),
     });
@@ -805,15 +830,30 @@ export class HaConfigEntryRow extends LitElement {
     }
     const result = await deleteConfigEntry(this.hass, entryId);
 
-    if (result.require_restart) {
-      showAlertDialog(this, {
-        text: this.hass.localize(
-          "ui.panel.config.integrations.config_entry.restart_confirm"
-        ),
-      });
+    const restartAlert = result.require_restart
+      ? showAlertDialog(this, {
+          text: this.hass.localize(
+            "ui.panel.config.integrations.config_entry.restart_confirm"
+          ),
+        })
+      : undefined;
+    const credentialPrompt = applicationCredentialsId
+      ? this._removeApplicationCredential(applicationCredentialsId)
+      : undefined;
+
+    // Only a custom integration can come from the Marketplace
+    if (this.manifest?.is_built_in) {
+      return;
     }
-    if (applicationCredentialsId) {
-      this._removeApplicationCredential(applicationCredentialsId);
+
+    // Asked after what deleting the entry asked, uninstalling can take this
+    // row away with the dialogs it opened
+    await Promise.all([restartAlert, credentialPrompt]);
+    if (
+      await offerMarketplaceUninstall(this, this.hass, this.data.entry.domain)
+    ) {
+      // Nothing of the integration is left to show on its page
+      navigate("/config/integrations/dashboard", { replace: true });
     }
   };
 
@@ -852,6 +892,12 @@ export class HaConfigEntryRow extends LitElement {
         transition: transform 150ms cubic-bezier(0.4, 0, 0.2, 1);
       }
       .expand-button.expanded {
+        transform: rotate(180deg);
+      }
+      .expand-icon {
+        transition: transform 150ms cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      .expand-icon.expanded {
         transform: rotate(180deg);
       }
       .config-entry-wrapper {

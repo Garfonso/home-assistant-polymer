@@ -3,9 +3,9 @@ import { html, LitElement, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators";
 import { fireEvent } from "../../../../common/dom/fire_event";
 import {
-  computeEntityEntryNameList,
-  computeEntityNameList,
-  type EntityNameItem,
+  computeEntityEntryNameParts,
+  computeEntityNameParts,
+  type EntityNameType,
 } from "../../../../common/entity/compute_entity_name_display";
 import { computeRTL } from "../../../../common/util/compute_rtl";
 import "../../../../components/ha-button";
@@ -27,11 +27,11 @@ import { haStyleDialog } from "../../../../resources/styles";
 import type { HomeAssistant } from "../../../../types";
 import type { VacuumSegmentMappingDialogParams } from "./show-dialog-vacuum-segment-mapping";
 
-const BREADCRUMB_NAME: EntityNameItem[] = [
-  { type: "area" },
-  { type: "parent_device" },
-  { type: "device" },
-  { type: "entity" },
+const BREADCRUMB_NAME: EntityNameType[] = [
+  "area",
+  "parent_device",
+  "device",
+  "entity",
 ];
 
 interface VacuumSegmentMappingState {
@@ -77,7 +77,10 @@ export class DialogVacuumSegmentMapping
     if (!this._params) return;
 
     const entityId = this._params.entityId;
-    this._entry = await getExtendedEntityRegistryEntry(this.hass, entityId);
+    this._entry = await getExtendedEntityRegistryEntry(
+      this.hass.callWS,
+      entityId
+    );
 
     if (this._entry?.options?.vacuum) {
       this._areaMapping = this._entry.options.vacuum.area_mapping || {};
@@ -114,7 +117,7 @@ export class DialogVacuumSegmentMapping
         last_seen_segments: mapper.lastSeenSegments,
       };
 
-      await updateEntityRegistryEntry(this.hass, this._params.entityId, {
+      await updateEntityRegistryEntry(this.hass.callWS, this._params.entityId, {
         options_domain: "vacuum",
         options: options,
       });
@@ -135,26 +138,15 @@ export class DialogVacuumSegmentMapping
 
     const stateObj = this.hass.states[this._params.entityId];
 
+    const nameParts = stateObj
+      ? computeEntityNameParts(stateObj, this.hass)
+      : this._entry
+        ? computeEntityEntryNameParts(this._entry, this.hass)
+        : undefined;
     const breadcrumb = (
-      stateObj
-        ? computeEntityNameList(
-            stateObj,
-            BREADCRUMB_NAME,
-            this.hass.entities,
-            this.hass.devices,
-            this.hass.areas,
-            this.hass.floors
-          )
-        : this._entry
-          ? computeEntityEntryNameList(
-              this._entry,
-              BREADCRUMB_NAME,
-              this.hass.entities,
-              this.hass.devices,
-              this.hass.areas,
-              this.hass.floors
-            )
-          : [this._params.entityId]
+      nameParts
+        ? BREADCRUMB_NAME.map((type) => nameParts[type])
+        : [this._params.entityId]
     ).filter((v): v is string => Boolean(v));
 
     return html`
@@ -175,7 +167,6 @@ export class DialogVacuumSegmentMapping
         )}
       >
         <ha-vacuum-segment-area-mapper
-          .hass=${this.hass}
           entity-id=${this._params.entityId}
           .value=${this._areaMapping}
           @value-changed=${this._valueChanged}

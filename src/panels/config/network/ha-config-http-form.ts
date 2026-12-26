@@ -20,6 +20,7 @@ import {
   fetchHttpConfig,
   HTTP_CONFIG_FIELDS,
   saveHttpConfig,
+  SSL_PROFILES,
 } from "../../../data/http";
 import type {
   ActiveConfigType,
@@ -38,7 +39,11 @@ import type { HomeAssistant } from "../../../types";
 const UNLIMITED_LOGIN_ATTEMPTS = -1;
 
 const SCHEMA = memoizeOne(
-  (localize: LocalizeFunc, unlimitedLoginAttempts: boolean) =>
+  (
+    localize: LocalizeFunc,
+    unlimitedLoginAttempts: boolean,
+    hasPeerCertificate: boolean
+  ) =>
     [
       {
         name: "server_port",
@@ -73,23 +78,25 @@ const SCHEMA = memoizeOne(
             selector: { text: {} },
           },
           {
+            name: "ssl_peer_certificate_remote",
+            disabled: !hasPeerCertificate,
+            selector: { boolean: {} },
+          },
+          {
             name: "ssl_profile",
             selector: {
               select: {
-                options: [
-                  {
-                    value: "modern",
-                    label: localize(
-                      "ui.panel.config.network.http.ssl_profile_modern"
-                    ),
-                  },
-                  {
-                    value: "intermediate",
-                    label: localize(
-                      "ui.panel.config.network.http.ssl_profile_intermediate"
-                    ),
-                  },
-                ],
+                mode: "box",
+                box_max_columns: 1,
+                options: SSL_PROFILES.map((profile) => ({
+                  value: profile,
+                  label: localize(
+                    `ui.panel.config.network.http.ssl_profile_${profile}`
+                  ),
+                  description: localize(
+                    `ui.panel.config.network.http.ssl_profile_${profile}_description`
+                  ),
+                })),
               },
             },
           },
@@ -241,7 +248,8 @@ class HaConfigHttpForm extends LitElement {
     const formData = this._config ? this._formData(this._config) : undefined;
     const schema = SCHEMA(
       this.hass.localize,
-      !!formData?.login_attempts_unlimited
+      !!formData?.login_attempts_unlimited,
+      !!this._config?.ssl_peer_certificate
     );
 
     const portChanged =
@@ -259,11 +267,14 @@ class HaConfigHttpForm extends LitElement {
             ${this.hass.localize("ui.panel.config.network.http.description")}
           </p>
           ${
-            this._activeConfigType === "default"
+            this._activeConfigType === "default" ||
+            this._activeConfigType === "default_legacy_port"
               ? html`
                   <ha-alert alert-type="warning">
                     ${this.hass.localize(
-                      "ui.panel.config.network.http.running_default"
+                      this._activeConfigType === "default_legacy_port"
+                        ? "ui.panel.config.network.http.running_default_legacy_port"
+                        : "ui.panel.config.network.http.running_default"
                     )}
                   </ha-alert>
                 `
@@ -280,7 +291,12 @@ class HaConfigHttpForm extends LitElement {
                           )
                         : this.hass.localize(
                             "ui.panel.config.network.http.reverted_failed",
-                            { error: this._revertedPending.error ?? "" }
+                            {
+                              error:
+                                this._revertedPending.error_message ??
+                                this._revertedPending.error ??
+                                "",
+                            }
                           )
                     }
                     <ha-button slot="action" @click=${this._reviewReverted}>
@@ -454,6 +470,9 @@ class HaConfigHttpForm extends LitElement {
       // required field asks the user for one.
       config.login_attempts_threshold = this._lastLoginAttemptsThreshold;
     }
+    if (!config.ssl_peer_certificate && config.ssl_peer_certificate_remote) {
+      config.ssl_peer_certificate_remote = false;
+    }
     this._config = config;
     this._error = undefined;
     this._fieldErrors = {};
@@ -462,7 +481,7 @@ class HaConfigHttpForm extends LitElement {
 
   // Build a link to the new address for an address-changing restart, so the
   // user (still on the old address) can jump to it once Home Assistant is back.
-  // Best-effort: skip Home Assistant Cloud remote UI (Nabu Casa), and skip when
+  // Best-effort: skip Home Assistant Link remote UI (Nabu Casa), and skip when
   // the current page is not on the old port — that usually means a reverse
   // proxy, where swapping the port would point at the wrong place. Even when
   // shown, the new address may not be reachable (e.g. a firewall).
@@ -610,11 +629,15 @@ class HaConfigHttpForm extends LitElement {
     const message =
       rawMessage.replace(/\s*@\s*data(\['[^']*'\]|\[\d+\])+/g, "").trim() ||
       rawMessage;
-    const field = [...rawMessage.matchAll(/\['([^']+)'\]/g)]
-      .map((match) => match[1])
-      .reverse()
-      .find((name) => HTTP_CONFIG_FIELDS.includes(name as keyof HttpConfig)) as
-      keyof HttpConfig | undefined;
+    const field =
+      err?.code === "invalid_ssl_peer_certificate"
+        ? "ssl_peer_certificate"
+        : ([...rawMessage.matchAll(/\['([^']+)'\]/g)]
+            .map((match) => match[1])
+            .reverse()
+            .find((name) =>
+              HTTP_CONFIG_FIELDS.includes(name as keyof HttpConfig)
+            ) as keyof HttpConfig | undefined);
 
     if (field) {
       // Show a card-level alert too — the field may sit in a collapsed section.

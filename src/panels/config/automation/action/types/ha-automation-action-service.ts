@@ -10,7 +10,10 @@ import "../../../../../components/input/ha-input";
 import type { HaInput } from "../../../../../components/input/ha-input";
 import type { ServiceAction } from "../../../../../data/script";
 import { serviceActionStruct } from "../../../../../data/script";
+import type { LocalizeFunc } from "../../../../../common/translations/localize";
 import type { HomeAssistant } from "../../../../../types";
+import { errorMessage, targetErrorText } from "../../automation-errors";
+import { AutomationFieldErrorsController } from "../../automation-field-errors";
 import type { ActionElement } from "../ha-automation-action-row";
 
 @customElement("ha-automation-action-service")
@@ -27,32 +30,41 @@ export class HaServiceAction extends LitElement implements ActionElement {
 
   @state() private _responseChecked = false;
 
+  private readonly _fieldErrors = new AutomationFieldErrorsController(this, {
+    inlineFields: ["target", "data"],
+  });
+
   public static get defaultConfig(): ServiceAction {
     return { action: "", data: {} };
+  }
+
+  public static checkUiSupport(
+    localize: LocalizeFunc,
+    action: ServiceAction
+  ): Error | undefined {
+    try {
+      assert(action, serviceActionStruct);
+    } catch (err: any) {
+      return err;
+    }
+    if (
+      action &&
+      Object.entries(action).some(
+        ([key, val]) => !["data", "target"].includes(key) && hasTemplate(val)
+      )
+    ) {
+      return Error(localize("ui.errors.config.no_template_editor_support"));
+    }
+    return undefined;
   }
 
   protected willUpdate(changedProperties: PropertyValues<this>) {
     if (!changedProperties.has("action")) {
       return;
     }
-    try {
-      assert(this.action, serviceActionStruct);
-    } catch (err: any) {
+    const err = HaServiceAction.checkUiSupport(this.hass.localize, this.action);
+    if (err) {
       fireEvent(this, "ui-mode-not-available", err);
-      return;
-    }
-
-    if (
-      this.action &&
-      Object.entries(this.action).some(
-        ([key, val]) => !["data", "target"].includes(key) && hasTemplate(val)
-      )
-    ) {
-      fireEvent(
-        this,
-        "ui-mode-not-available",
-        Error(this.hass.localize("ui.errors.config.no_template_editor_support"))
-      );
       return;
     }
     if (this.action.entity_id) {
@@ -74,6 +86,9 @@ export class HaServiceAction extends LitElement implements ActionElement {
       ? this._action.action.split(".", 2)
       : [undefined, undefined];
 
+    const targetError = this._fieldErrors.fieldError("target");
+    const dataError = this._fieldErrors.ownFieldError("data");
+
     const optionalResponse =
       domain && service
         ? !!this.hass.services[domain]?.[service]?.response?.optional
@@ -86,6 +101,15 @@ export class HaServiceAction extends LitElement implements ActionElement {
         .value=${this._action}
         .disabled=${this.disabled}
         .hidePicker=${!!this._action.metadata}
+        .targetError=${
+          targetError
+            ? targetErrorText(this.hass.localize, targetError)
+            : undefined
+        }
+        .dataErrors=${this._fieldErrors.nestedFieldErrors("data")}
+        .dataError=${
+          dataError ? errorMessage(this.hass.localize, dataError) : undefined
+        }
         @value-changed=${this._actionChanged}
       ></ha-service-control>
       ${
@@ -94,6 +118,9 @@ export class HaServiceAction extends LitElement implements ActionElement {
               ${
                 optionalResponse
                   ? html`<ha-checkbox
+                      .accessibleLabel=${this.hass.localize(
+                        "ui.panel.config.automation.editor.actions.type.service.response_variable"
+                      )}
                       .checked=${
                         !!this._action.response_variable ||
                         this._responseChecked

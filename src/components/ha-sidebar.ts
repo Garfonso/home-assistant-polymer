@@ -775,13 +775,15 @@ class HaSidebar extends SubscribeMixin(ScrollableFadeMixin(LitElement)) {
 
         ha-list-item-button {
           flex-shrink: 0;
-          margin: 0 var(--ha-space-1) var(--ha-space-1);
+          margin: 0 0 var(--ha-space-1);
+          margin-inline-start: var(--ha-space-1);
           border-radius: var(--ha-border-radius-sm);
           --ha-row-item-min-height: var(--ha-space-10);
           --ha-row-item-padding-block: 0;
           --ha-row-item-padding-inline: var(--ha-space-3);
           width: var(--ha-space-12);
           position: relative;
+          overflow: clip;
           transition: width var(--ha-animation-duration-normal) ease;
         }
         ha-list-item-button::part(headline) {
@@ -879,13 +881,16 @@ class HaSidebar extends SubscribeMixin(ScrollableFadeMixin(LitElement)) {
           pointer-events: none;
         }
 
+        /* Keep the rounded-square avatar clear of the row edges and
+           centered in the collapsed item: 8px + 32px + 8px = 48px */
         ha-user-badge {
-          width: 40px;
-          height: 40px;
+          width: var(--ha-space-8);
+          height: var(--ha-space-8);
+          flex-shrink: 0;
         }
 
         ha-list-item-button.user {
-          --ha-row-item-padding-inline: var(--ha-space-1) 0;
+          --ha-row-item-padding-inline: var(--ha-space-2) 0;
         }
 
         .spacer {

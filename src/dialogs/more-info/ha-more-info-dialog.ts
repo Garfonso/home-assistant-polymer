@@ -8,6 +8,7 @@ import {
   mdiContentDuplicate,
   mdiDevices,
   mdiDotsVertical,
+  mdiDownload,
   mdiInformationOutline,
   mdiLinkVariant,
   mdiPencil,
@@ -23,19 +24,19 @@ import { customElement, property, query, state } from "lit/decorators";
 import { cache } from "lit/directives/cache";
 import { classMap } from "lit/directives/class-map";
 import { keyed } from "lit/directives/keyed";
-import type { RequestSelectedDetail } from "@material/mwc-list/mwc-list-item";
+import { styleMap } from "lit/directives/style-map";
 import { dynamicElement } from "../../common/dom/dynamic-element-directive";
 import type { HASSDomEvent } from "../../common/dom/fire_event";
 import { fireEvent } from "../../common/dom/fire_event";
 import { mainWindow } from "../../common/dom/get_main_window";
 import { stopPropagation } from "../../common/dom/stop_propagation";
+import { consume } from "../../common/decorators/consume";
 import { computeDomain } from "../../common/entity/compute_domain";
 import {
-  computeEntityEntryNameList,
-  computeEntityNameList,
-  type EntityNameItem,
+  computeEntityEntryNameParts,
+  computeEntityNameParts,
+  type EntityNameType,
 } from "../../common/entity/compute_entity_name_display";
-import { shouldHandleRequestSelectedEvent } from "../../common/mwc/handle-request-selected-event";
 import {
   getHistoryState,
   navigate,
@@ -56,6 +57,8 @@ import "../../components/ha-dropdown-item";
 import "../../components/ha-icon-button";
 import "../../components/ha-icon-button-prev";
 import "./ha-more-info-related";
+import { downloadCameraSnapshot } from "../../data/camera";
+import { apiContext } from "../../data/context";
 import type {
   EntityRegistryEntry,
   ExtEntityRegistryEntry,
@@ -64,6 +67,7 @@ import {
   getExtendedEntityRegistryEntry,
   updateEntityRegistryEntry,
 } from "../../data/entity/entity_registry";
+import { UNAVAILABLE } from "../../data/entity/entity";
 import { DirtyStateProviderMixin } from "../../mixins/dirty-state-provider-mixin";
 import type { EntitySettingsState } from "../../panels/config/entities/entity-registry-settings-editor";
 import type { Helper } from "../../panels/config/helpers/const";
@@ -74,7 +78,8 @@ import {
   haStyleScrollbar,
 } from "../../resources/styles";
 import "../../state-summary/state-card-content";
-import type { HomeAssistant } from "../../types";
+import type { HomeAssistant, HomeAssistantApi } from "../../types";
+import { showToast } from "../../util/toast";
 import { showConfirmationDialog } from "../generic/show-dialog-box";
 import {
   computeShowHistoryComponent,
@@ -125,11 +130,11 @@ declare global {
 
 const DEFAULT_VIEW: MoreInfoView = "info";
 
-const BREADCRUMB_NAME: EntityNameItem[] = [
-  { type: "area" },
-  { type: "parent_device" },
-  { type: "device" },
-  { type: "entity" },
+const BREADCRUMB_NAME: EntityNameType[] = [
+  "area",
+  "parent_device",
+  "device",
+  "entity",
 ];
 
 @customElement("ha-more-info-dialog")
@@ -139,9 +144,18 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
 >()(ScrollableFadeMixin(LitElement)) {
   @property({ attribute: false }) public hass!: HomeAssistant;
 
+  @consume({ context: apiContext, subscribe: true })
+  private _api!: HomeAssistantApi;
+
   @property({ type: Boolean, reflect: true }) public large = false;
 
   @state() private _fill = false;
+
+  // The dialog grows with the camera's picture, as high as there is room for
+  @state() private _cameraAspectRatio?: number;
+
+  // Height of the controls the camera's info shows below the picture
+  @state() private _cameraControlsHeight?: string;
 
   @state() private _open = false;
 
@@ -182,6 +196,12 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
   }
 
   public showDialog(params: MoreInfoDialogParams) {
+    // The camera player keeps running for the same entity and doesn't send
+    // its size again
+    if (params.entityId !== this._entityId) {
+      this._cameraAspectRatio = undefined;
+      this._cameraControlsHeight = undefined;
+    }
     this._entityId = params.entityId;
     if (!this._entityId) {
       this.closeDialog();
@@ -210,7 +230,7 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
     }
     try {
       this._entry = await getExtendedEntityRegistryEntry(
-        this.hass,
+        this.hass.callWS,
         this._entityId
       );
     } catch (_e) {
@@ -245,6 +265,8 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
     this._currView = DEFAULT_VIEW;
     this._childViewStack = [];
     this._returnUrl = undefined;
+    this._cameraAspectRatio = undefined;
+    this._cameraControlsHeight = undefined;
     this._isEscapeEnabled = true;
     window.removeEventListener("dialog-closed", this._enableEscapeKeyClose);
     window.removeEventListener("show-dialog", this._disableEscapeKeyClose);
@@ -486,6 +508,9 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
       case "details":
         this._setView("details");
         break;
+      case "download_snapshot":
+        this._downloadSnapshot();
+        break;
       default:
         break;
     }
@@ -521,7 +546,7 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
     }
 
     const result = await updateEntityRegistryEntry(
-      this.hass,
+      this.hass.callWS,
       favoritesContext.entry.entity_id,
       {
         options_domain: favoritesHandler.domain,
@@ -549,15 +574,20 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
     await favoritesHandler.copy(favoritesContext);
   }
 
-  private _goToAddEntityTo(ev: CustomEvent<RequestSelectedDetail>) {
-    // Only check for request-selected events (from menu items), not regular clicks (from icon button)
-    if (
-      ev.type === "request-selected" &&
-      !shouldHandleRequestSelectedEvent(ev)
-    ) {
-      return;
-    }
+  private _goToAddEntityTo() {
     this._setView("add_to");
+  }
+
+  private async _downloadSnapshot() {
+    try {
+      await downloadCameraSnapshot(this._api, this._entityId!);
+    } catch (_err) {
+      showToast(this, {
+        message: this.hass.localize(
+          "ui.dialogs.more_info_control.camera.failed_to_download"
+        ),
+      });
+    }
   }
 
   private _breadcrumbClick(ev: Event) {
@@ -584,30 +614,31 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
     const showCloseIcon =
       isDefaultView && this._parentEntityIds.length === 0 && !this._childView;
 
+    const nameParts = stateObj
+      ? computeEntityNameParts(stateObj, this.hass)
+      : this._entry
+        ? computeEntityEntryNameParts(this._entry, this.hass)
+        : undefined;
     const breadcrumb = (
-      stateObj
-        ? computeEntityNameList(
-            stateObj,
-            BREADCRUMB_NAME,
-            this.hass.entities,
-            this.hass.devices,
-            this.hass.areas,
-            this.hass.floors
-          )
-        : this._entry
-          ? computeEntityEntryNameList(
-              this._entry,
-              BREADCRUMB_NAME,
-              this.hass.entities,
-              this.hass.devices,
-              this.hass.areas,
-              this.hass.floors
-            )
-          : [entityId]
+      nameParts ? BREADCRUMB_NAME.map((type) => nameParts[type]) : [entityId]
     ).filter((v): v is string => Boolean(v));
     const addToMenuItem = this.hass.localize(
       "ui.dialogs.more_info_control.add_to.item"
     );
+    const downloadSnapshotMenuItem =
+      domain === "camera"
+        ? html`
+            <ha-dropdown-item
+              value="download_snapshot"
+              .disabled=${stateObj?.state === UNAVAILABLE}
+            >
+              <ha-svg-icon slot="icon" .path=${mdiDownload}></ha-svg-icon>
+              ${this.hass.localize(
+                "ui.dialogs.more_info_control.camera.download_snapshot"
+              )}
+            </ha-dropdown-item>
+          `
+        : nothing;
     const viewTitle = this._computeViewTitle();
     const defaultTitle = breadcrumb[breadcrumb.length - 1] || entityId;
     if (!viewTitle) {
@@ -660,10 +691,32 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
         `
       : nothing;
 
+    // Also when the camera was opened from a smaller entity's related view
+    const cameraAspectRatio =
+      domain === "camera" && isDefaultView
+        ? this._cameraAspectRatio
+        : undefined;
+
     return html`
       <ha-adaptive-dialog
         .open=${this._open}
-        .width=${this._fill ? "full" : this.large ? "large" : "medium"}
+        .width=${
+          this._fill
+            ? "full"
+            : this.large || cameraAspectRatio
+              ? "large"
+              : "medium"
+        }
+        class=${classMap({ camera: domain === "camera" })}
+        style=${styleMap({
+          "--more-info-camera-controls-height": this._cameraControlsHeight,
+          "--ha-dialog-width-lg": cameraAspectRatio
+            ? `clamp(var(--ha-dialog-width-md, 580px), calc(var(--video-max-height) * ${cameraAspectRatio}), 1920px)`
+            : undefined,
+        })}
+        @camera-aspect-ratio-changed=${this._cameraAspectRatioChanged}
+        @camera-controls-height-changed=${this._cameraControlsHeightChanged}
+        .accessibleLabel=${title}
         @closed=${this._dialogClosed}
         @opened=${this._handleOpened}
         @show-child-view=${this._showChildView}
@@ -753,6 +806,14 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
                           ></ha-icon-button>
 
                           ${
+                            domain === "camera"
+                              ? html`
+                                  ${downloadSnapshotMenuItem}
+                                  <wa-divider></wa-divider>
+                                `
+                              : nothing
+                          }
+                          ${
                             this._shouldShowAddEntityTo()
                               ? html`
                                   <ha-dropdown-item value="add_to">
@@ -824,12 +885,7 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
                                       }
                                     ></ha-svg-icon>
                                     ${this.hass.localize(
-                                      "ui.dialogs.more_info_control.device_or_service_info",
-                                      {
-                                        type: this.hass.localize(
-                                          `ui.dialogs.more_info_control.device_type.${deviceType}`
-                                        ),
-                                      }
+                                      `ui.dialogs.more_info_control.${deviceType}_info`
                                     )}
                                   </ha-dropdown-item>
                                 `
@@ -875,16 +931,41 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
                           </ha-dropdown-item>
                         </ha-dropdown>
                       `
-                    : !__DEMO__ && this._shouldShowAddEntityTo()
-                      ? html`
-                          <ha-icon-button
-                            slot="headerActionItems"
-                            .label=${addToMenuItem}
-                            .path=${mdiPlusBoxMultipleOutline}
-                            @click=${this._goToAddEntityTo}
-                          ></ha-icon-button>
-                        `
-                      : nothing
+                    : html`
+                        ${
+                          !__DEMO__ && this._shouldShowAddEntityTo()
+                            ? html`
+                                <ha-icon-button
+                                  slot="headerActionItems"
+                                  .label=${addToMenuItem}
+                                  .path=${mdiPlusBoxMultipleOutline}
+                                  @click=${this._goToAddEntityTo}
+                                ></ha-icon-button>
+                              `
+                            : nothing
+                        }
+                        ${
+                          domain === "camera"
+                            ? html`
+                                <ha-dropdown
+                                  slot="headerActionItems"
+                                  @closed=${stopPropagation}
+                                  @wa-select=${this._handleMenuAction}
+                                  placement="bottom-end"
+                                >
+                                  <ha-icon-button
+                                    slot="trigger"
+                                    .label=${this.hass.localize(
+                                      "ui.common.menu"
+                                    )}
+                                    .path=${mdiDotsVertical}
+                                  ></ha-icon-button>
+                                  ${downloadSnapshotMenuItem}
+                                </ha-dropdown>
+                              `
+                            : nothing
+                        }
+                      `
                 }
               `
             : this._currView === "details"
@@ -1059,6 +1140,18 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
     this._entry = ev.detail;
   }
 
+  private _cameraAspectRatioChanged(
+    ev: HASSDomEvent<HASSDomEvents["camera-aspect-ratio-changed"]>
+  ) {
+    this._cameraAspectRatio = ev.detail.aspectRatio;
+  }
+
+  private _cameraControlsHeightChanged(
+    ev: HASSDomEvent<HASSDomEvents["camera-controls-height-changed"]>
+  ) {
+    this._cameraControlsHeight = ev.detail.height;
+  }
+
   private _enlarge() {
     withViewTransition(() => {
       this._fill = !this._fill;
@@ -1121,6 +1214,30 @@ export class MoreInfoDialog extends DirtyStateProviderMixin<
 
         ha-adaptive-dialog {
           --dialog-content-padding: 0;
+        }
+
+        /* The dialog's margin, its header of about 68px and the controls
+           below the picture */
+        ha-adaptive-dialog.camera {
+          --video-max-height: calc(
+            100vh - var(--ha-space-20) -
+              68px - var(--more-info-camera-controls-height, 0px)
+          );
+          /* Along with the height of the picture */
+          --ha-dialog-width-transition:
+            min-width var(--ha-animation-duration-normal) ease-out,
+            max-width var(--ha-animation-duration-normal) ease-out;
+        }
+
+        /* A custom property takes any value, so it can't fall back to the
+           declaration before it. svh like the height limit of the dialog. */
+        @supports (height: 1svh) {
+          ha-adaptive-dialog.camera {
+            --video-max-height: calc(
+              100svh - var(--ha-space-20) -
+                68px - var(--more-info-camera-controls-height, 0px)
+            );
+          }
         }
 
         .content-wrapper {

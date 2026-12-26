@@ -37,9 +37,11 @@ export default [
         pages: [
           "ha-form",
           "ha-selector",
+          "ha-target-picker-exclusions",
           "ha-select-box",
           "ha-input",
           "ha-textarea",
+          "ha-picker-combo-box",
         ],
       },
       {
@@ -52,6 +54,7 @@ export default [
           "ha-control-switch",
           "ha-slider",
           "ha-control-slider",
+          "ha-control-scrubber",
           "ha-control-circular-slider",
           "ha-control-number-buttons",
           "ha-control-select",
@@ -77,6 +80,10 @@ export default [
       {
         header: "Feedback and status",
         pages: ["ha-alert", "ha-spinner", "ha-tip", "ha-bar", "ha-gauge"],
+      },
+      {
+        header: "Charts",
+        pages: ["state-history-charts", "statistics-chart"],
       },
       {
         header: "Labels and text",
@@ -124,6 +131,7 @@ export default [
           "gauge-card",
           "plant-card",
           "map-card",
+          "calendar-card",
           "media-control-card",
           "media-player-row",
         ],
@@ -136,6 +144,7 @@ export default [
           "iframe-card",
           "markdown-card",
           "todo-list-card",
+          "timer-list-card",
         ],
       },
     ],
@@ -163,7 +172,11 @@ export default [
       },
       {
         header: "Inputs and values",
-        pages: ["input-number", "input-text", "number", "timer"],
+        pages: ["input-number", "input-text", "number", "timer", "timer-list"],
+      },
+      {
+        header: "Time and schedules",
+        pages: ["calendar"],
       },
       {
         header: "System",

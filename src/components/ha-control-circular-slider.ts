@@ -1,5 +1,6 @@
 import {
   DIRECTION_ALL,
+  INPUT_CANCEL,
   Manager,
   Pan,
   Press,
@@ -80,6 +81,9 @@ export class HaControlCircularSlider extends LitElement {
   @property({ type: String, attribute: "high-label" })
   public highLabel?: string;
 
+  @property({ attribute: false })
+  public formatValue?: (value: number) => string;
+
   @property({ type: Number }) public value?: number;
 
   @property({ type: Number }) public low?: number;
@@ -135,6 +139,13 @@ export class HaControlCircularSlider extends LitElement {
 
   protected updated(changedProps: PropertyValues): void {
     super.updated(changedProps);
+    if (
+      this._activeSlider &&
+      changedProps.has(this._activeSlider) &&
+      this[this._activeSlider] !== this._lastChanging
+    ) {
+      this._lastChanging = undefined;
+    }
     if (!this._activeSlider) {
       if (changedProps.has("value")) {
         this._localValue = this.value;
@@ -171,6 +182,10 @@ export class HaControlCircularSlider extends LitElement {
   }
 
   private _managers: HammerManager[] = [];
+
+  private _lastChanging?: number;
+
+  private _keyboardChanging = false;
 
   private _getPercentageFromEvent = (e: HammerInput) => {
     const bound = this._slider.getBoundingClientRect();
@@ -263,6 +278,21 @@ export class HaControlCircularSlider extends LitElement {
 
         mc.add(new Tap({ event: "singletap" }));
 
+        const cancelInteraction = () => {
+          if (this._activeSlider) {
+            fireEvent(this, `${this._activeSlider}-changing`, {
+              value: undefined,
+            });
+          }
+          this._activeSlider = undefined;
+          this._localValue = this.value;
+          this._localLow = this.low;
+          this._localHigh = this.high;
+          if (pressToActivate) {
+            panRecognizer.set({ enable: false });
+          }
+        };
+
         mc.on("press", (e) => {
           e.srcEvent.stopPropagation();
           e.srcEvent.preventDefault();
@@ -310,14 +340,12 @@ export class HaControlCircularSlider extends LitElement {
           const raw = this._percentageToValue(percentage);
           this._activeSlider = this._findActiveSlider(raw);
           this._lastSlider = this._activeSlider;
+          this._lastChanging = undefined;
           this.shadowRoot?.getElementById("#slider")?.focus();
         });
         mc.on("pancancel", () => {
           if (this.disabled || this.readonly) return;
-          this._activeSlider = undefined;
-          if (pressToActivate) {
-            panRecognizer.set({ enable: false });
-          }
+          cancelInteraction();
         });
         mc.on("panmove", (e) => {
           if (this.disabled || this.readonly) return;
@@ -326,7 +354,8 @@ export class HaControlCircularSlider extends LitElement {
           const bounded = this._boundedValue(raw);
           this._setActiveValue(bounded);
           const stepped = this._steppedValue(bounded);
-          if (this._activeSlider) {
+          if (this._activeSlider && stepped !== this._lastChanging) {
+            this._lastChanging = stepped;
             fireEvent(this, `${this._activeSlider}-changing`, {
               value: stepped,
             });
@@ -375,6 +404,10 @@ export class HaControlCircularSlider extends LitElement {
             panRecognizer.set({ enable: false });
           }
         });
+        mc.on("hammer.input", (e) => {
+          if (e.eventType !== INPUT_CANCEL || !this._activeSlider) return;
+          cancelInteraction();
+        });
       });
     }
   }
@@ -384,7 +417,7 @@ export class HaControlCircularSlider extends LitElement {
   }
 
   private _handleKeyDown(e: KeyboardEvent) {
-    if (!A11Y_KEY_CODES.has(e.code)) return;
+    if (this.disabled || !A11Y_KEY_CODES.has(e.code)) return;
     e.preventDefault();
     if (this._lastSlider) {
       this.shadowRoot?.getElementById(this._lastSlider)?.focus();
@@ -429,6 +462,7 @@ export class HaControlCircularSlider extends LitElement {
         this._setActiveValue(this._boundedValue(this.max));
         break;
     }
+    this._keyboardChanging = true;
     fireEvent(this, `${this._activeSlider}-changing`, {
       value: this._getActiveValue(),
     });
@@ -436,9 +470,15 @@ export class HaControlCircularSlider extends LitElement {
   }
 
   private _handleKeyUp(e: KeyboardEvent) {
-    if (!A11Y_KEY_CODES.has(e.code)) return;
-    this._activeSlider = (e.currentTarget as any).id as ActiveSlider;
+    if (this.disabled || !A11Y_KEY_CODES.has(e.code)) return;
     e.preventDefault();
+    this._endKeyboardChange(e);
+  }
+
+  private _endKeyboardChange(e: Event) {
+    if (!this._keyboardChanging) return;
+    this._keyboardChanging = false;
+    this._activeSlider = (e.currentTarget as any).id as ActiveSlider;
     fireEvent(this, `${this._activeSlider}-changing`, {
       value: undefined,
     });
@@ -562,15 +602,25 @@ export class HaControlCircularSlider extends LitElement {
                 aria-valuemin=${this.min}
                 aria-valuemax=${this.max}
                 aria-valuenow=${
-                  this._localValue != null
-                    ? this._steppedValue(this._localValue)
-                    : undefined
+                  value != null ? this._steppedValue(value) : undefined
                 }
+                aria-valuetext=${ifDefined(
+                  value != null && this.formatValue
+                    ? this.formatValue(this._steppedValue(value))
+                    : undefined
+                )}
                 aria-disabled=${this.disabled}
                 aria-readonly=${this.readonly}
-                aria-label=${ifDefined(this.lowLabel ?? this.label)}
+                aria-label=${ifDefined(
+                  id === "low"
+                    ? (this.lowLabel ?? this.label)
+                    : id === "high"
+                      ? (this.highLabel ?? this.label)
+                      : this.label
+                )}
                 @keydown=${this._handleKeyDown}
                 @keyup=${this._handleKeyUp}
+                @blur=${this._endKeyboardChange}
               />
             `
             : nothing

@@ -17,9 +17,11 @@ import { ensureArray } from "../../../../../common/array/ensure-array";
 import { createDurationData } from "../../../../../common/datetime/create_duration_data";
 import { fireEvent } from "../../../../../common/dom/fire_event";
 import "../../../../../components/ha-form/ha-form";
+import { AutomationFieldErrorsController } from "../../automation-field-errors";
 import type { SchemaUnion } from "../../../../../components/ha-form/types";
 import type { StateCondition } from "../../../../../data/automation";
 import { STATE_CONDITION_HIDDEN_ATTRIBUTES } from "../../../../../data/entity/entity_attributes";
+import type { LocalizeFunc } from "../../../../../common/translations/localize";
 import type { HomeAssistant } from "../../../../../types";
 import { forDictStruct } from "../../structs";
 import type { ConditionElement } from "../ha-automation-condition-row";
@@ -70,6 +72,10 @@ const SCHEMA = memoizeOne(
 
 @customElement("ha-automation-condition-state")
 export class HaStateCondition extends LitElement implements ConditionElement {
+  private readonly _fieldErrors = new AutomationFieldErrorsController(this, {
+    inlineFields: ["entity_id", "attribute", "state", "for"],
+  });
+
   @property({ attribute: false }) public hass!: HomeAssistant;
 
   @property({ attribute: false }) public condition!: StateCondition;
@@ -80,12 +86,26 @@ export class HaStateCondition extends LitElement implements ConditionElement {
     return { condition: "state", entity_id: "", state: [] };
   }
 
+  public static checkUiSupport(
+    _localize: LocalizeFunc,
+    condition: StateCondition
+  ): Error | undefined {
+    try {
+      assert(condition, stateConditionStruct);
+    } catch (err: any) {
+      return err;
+    }
+    return undefined;
+  }
+
   public shouldUpdate(changedProperties: PropertyValues<this>) {
     if (changedProperties.has("condition")) {
-      try {
-        assert(this.condition, stateConditionStruct);
-      } catch (e: any) {
-        fireEvent(this, "ui-mode-not-available", e);
+      const err = HaStateCondition.checkUiSupport(
+        this.hass.localize,
+        this.condition
+      );
+      if (err) {
+        fireEvent(this, "ui-mode-not-available", err);
         return false;
       }
     }
@@ -103,6 +123,8 @@ export class HaStateCondition extends LitElement implements ConditionElement {
 
     return html`
       <ha-form
+        .error=${this._fieldErrors.fields}
+        .computeError=${this._fieldErrors.formError(this._computeLabelCallback)}
         .hass=${this.hass}
         .data=${data}
         .schema=${SCHEMA(hasAttribute)}

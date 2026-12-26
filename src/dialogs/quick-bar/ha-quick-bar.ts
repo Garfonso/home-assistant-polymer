@@ -3,6 +3,7 @@ import Fuse from "fuse.js";
 import type { CSSResultGroup, PropertyValues } from "lit";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators";
+import { styleMap } from "lit/directives/style-map";
 import memoizeOne from "memoize-one";
 import { consume } from "../../common/decorators/consume";
 import type { NavigationFilterOptions } from "../../common/config/filter_navigation_pages";
@@ -118,6 +119,9 @@ export class QuickBar extends LitElement {
 
   private _itemSelected = false;
 
+  // Command that is being run after it was picked, shown with a spinner.
+  @state() private _runningCommandId?: string;
+
   // #region lifecycle
   public async showDialog(params: QuickBarParams) {
     if (!this._translationsLoaded) {
@@ -207,6 +211,7 @@ export class QuickBar extends LitElement {
     this._opened = false;
     this._open = false;
     this._itemSelected = false;
+    this._runningCommandId = undefined;
     fireEvent(this, "dialog-closed", { dialog: this.localName });
   };
 
@@ -260,7 +265,7 @@ export class QuickBar extends LitElement {
       <ha-adaptive-dialog
         without-header
         flexcontent
-        aria-label=${this.hass.localize("ui.dialogs.quick-bar.title")}
+        .accessibleLabel=${this.hass.localize("ui.dialogs.quick-bar.title")}
         .open=${this._open}
         hideActions
         @wa-show=${this._showTriggered}
@@ -277,11 +282,11 @@ export class QuickBar extends LitElement {
                 )}
                 .label=${this.hass.localize("ui.dialogs.quick-bar.title")}
                 .getItems=${this._getItems}
-                .rowRenderer=${this._renderRow}
+                .isSearchResult=${this._isSearchResult}
+                .rowRenderer=${this._getRowRenderer(this._runningCommandId)}
                 mode="dialog"
                 .sections=${sections}
                 .selectedSection=${this._selectedSection}
-                .sectionTitleFunction=${this._sectionTitleFunction}
                 clearable
               ></ha-picker-combo-box>`
             : nothing
@@ -305,7 +310,12 @@ export class QuickBar extends LitElement {
     `;
   }
 
-  private _renderRow = (item: QuickBarComboBoxItem) => {
+  private _getRowRenderer = memoizeOne(
+    (runningCommandId?: string) => (item: QuickBarComboBoxItem) =>
+      this._renderRow(item, item?.id === runningCommandId)
+  );
+
+  private _renderRow(item: QuickBarComboBoxItem, running: boolean) {
     if (!item) {
       return nothing;
     }
@@ -315,9 +325,12 @@ export class QuickBar extends LitElement {
 
     return html`
       <ha-combo-box-item
-        tabindex="-1"
-        type="button"
-        style="--mdc-icon-size: 24px;"
+        style=${styleMap({
+          "--mdc-icon-size": "24px",
+          backgroundColor: running
+            ? "var(--ha-color-fill-primary-normal-resting)"
+            : undefined,
+        })}
       >
         ${
           "stateObj" in item && item.stateObj
@@ -421,59 +434,22 @@ export class QuickBar extends LitElement {
               `
             : nothing
         }
+        ${
+          running
+            ? html`<ha-spinner slot="end" size="small"></ha-spinner>`
+            : nothing
+        }
       </ha-combo-box-item>
     `;
-  };
-
-  private _getRowSpinner = memoizeOne(() => {
-    const spinner = document.createElement("ha-spinner");
-    spinner.size = "small";
-    spinner.style.marginRight = "16px";
-    spinner.style.position = "absolute";
-    spinner.style.right = "0";
-    return spinner;
-  });
-
-  private _sectionTitleFunction = ({
-    firstIndex,
-    lastIndex,
-    firstItem,
-    secondItem,
-    itemsCount,
-  }: {
-    firstIndex: number;
-    lastIndex: number;
-    firstItem: QuickBarComboBoxItem | string;
-    secondItem: QuickBarComboBoxItem | string;
-    itemsCount: number;
-  }) => {
-    if (
-      firstItem === undefined ||
-      secondItem === undefined ||
-      typeof firstItem === "string" ||
-      (typeof secondItem === "string" && secondItem !== "padding") ||
-      (firstIndex === 0 && lastIndex === itemsCount - 1)
-    ) {
-      return undefined;
-    }
-
-    const type =
-      "action" in firstItem
-        ? this.hass.localize("ui.dialogs.quick-bar.commands_title")
-        : "path" in firstItem
-          ? this.hass.localize("ui.dialogs.quick-bar.navigate_title")
-          : "stateObj" in firstItem
-            ? this.hass.localize("ui.components.target-picker.type.entities")
-            : "domain" in firstItem
-              ? this.hass.localize("ui.components.target-picker.type.devices")
-              : this.hass.localize("ui.components.target-picker.type.areas");
-
-    return type;
-  };
+  }
 
   // #endregion render
 
   // #region data
+
+  // "Ask Assist" is offered for any search, so it isn't a search result.
+  private _isSearchResult = (item: PickerComboBoxItem) =>
+    !("assistPrompt" in item);
 
   private _getItems = (searchString: string, section: string) => {
     this._selectedSection = section as QuickBarSection | undefined;
@@ -666,12 +642,32 @@ export class QuickBar extends LitElement {
   );
 
   private _getEntitiesMemoized = memoizeOne((hass: HomeAssistant) =>
-    getEntities(hass, { idPrefix: `entity${SEPARATOR}` })
+    getEntities({
+      states: hass.states,
+      entities: hass.entities,
+      devices: hass.devices,
+      areas: hass.areas,
+      floors: hass.floors,
+      localize: hass.localize,
+      language: hass.language,
+      translationMetadata: hass.translationMetadata,
+      idPrefix: `entity${SEPARATOR}`,
+    })
   );
 
   private _getDevicesMemoized = memoizeOne(
     (hass: HomeAssistant, configEntryLookup: Record<string, ConfigEntry>) =>
-      getDevices(hass, configEntryLookup, { idPrefix: `device${SEPARATOR}` })
+      getDevices({
+        states: hass.states,
+        areas: hass.areas,
+        devices: hass.devices,
+        entities: hass.entities,
+        localize: hass.localize,
+        language: hass.locale.language,
+        translationMetadata: hass.translationMetadata,
+        configEntryLookup,
+        idPrefix: `device${SEPARATOR}`,
+      })
   );
 
   private _getAreasMemoized = memoizeOne((hass: HomeAssistant) =>
@@ -767,15 +763,9 @@ export class QuickBar extends LitElement {
   private async _handleItemSelected(
     ev: CustomEvent<PickerComboBoxIndexSelectedDetail>
   ) {
-    if (
-      !this._itemSelected &&
-      this._comboBox &&
-      this._comboBox.virtualizerElement
-    ) {
-      const { index, newTab } = ev.detail;
-      const item = this._comboBox.virtualizerElement.items[
-        index
-      ] as QuickBarComboBoxItem;
+    if (!this._itemSelected) {
+      const { newTab } = ev.detail;
+      const item = ev.detail.item as QuickBarComboBoxItem;
 
       this._itemSelected = true;
 
@@ -840,15 +830,7 @@ export class QuickBar extends LitElement {
           return;
         }
 
-        const element = this._comboBox.virtualizerElement.querySelector(
-          `#list-item-${index}`
-        ) as HTMLDivElement | null;
-
-        if (element) {
-          element.style.backgroundColor =
-            "var(--ha-color-fill-primary-normal-resting)";
-          element.prepend(this._getRowSpinner());
-        }
+        this._runningCommandId = actionItem.id;
 
         await this.hass.callService(actionItem.domain!, actionItem.action);
 

@@ -1,13 +1,14 @@
 import "@home-assistant/webawesome/dist/components/divider/divider";
 import type { ContextType } from "@lit/context";
 import {
-  mdiApplicationImport,
   mdiArrowUpBoldCircleOutline,
   mdiCheckCircle,
   mdiChip,
   mdiCursorDefaultClickOutline,
+  mdiDelete,
   mdiDocker,
   mdiDotsVertical,
+  mdiDownload,
   mdiExclamationThick,
   mdiFlask,
   mdiHammer,
@@ -22,7 +23,6 @@ import {
   mdiNumeric6,
   mdiNumeric7,
   mdiNumeric8,
-  mdiPackageVariantRemove,
   mdiPlay,
   mdiPound,
   mdiRestart,
@@ -52,12 +52,12 @@ import "../../../../../components/ha-button";
 import "../../../../../components/ha-card";
 import "../../../../../components/ha-dropdown";
 import "../../../../../components/ha-dropdown-item";
-import "../../../../../components/ha-formfield";
 import "../../../../../components/ha-markdown";
 import "../../../../../components/ha-spinner";
 import "../../../../../components/ha-svg-icon";
 import "../../../../../components/ha-switch";
 import type { HaSwitch } from "../../../../../components/ha-switch";
+import "../../../../../components/item/ha-list-item-switch";
 import "../../../../../components/item/ha-row-item";
 import {
   apiContext,
@@ -104,6 +104,7 @@ import { getAppDisplayName } from "../../common/app";
 import "../../components/supervisor-apps-state";
 import "../../components/supervisor-apps-tag";
 import "../components/supervisor-app-metric";
+import { showLogsDialog } from "../../../logs/show-dialog-logs";
 import { extractChangelog } from "../util/supervisor-app";
 import "./supervisor-app-system-managed";
 
@@ -549,7 +550,17 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
         <div class="description">
           ${
             this._error
-              ? html`<ha-alert alert-type="error">${this._error}</ha-alert>`
+              ? html`<ha-alert alert-type="error">
+                  ${this._error}
+                  <ha-button
+                    slot="action"
+                    appearance="plain"
+                    size="small"
+                    @click=${this._showSupervisorLogs}
+                  >
+                    ${this.i18n.localize("ui.panel.config.logs.supervisor_logs")}
+                  </ha-button>
+                </ha-alert>`
               : nothing
           }
           <div class="description-text">${this._currentAddon.description}</div>
@@ -626,7 +637,7 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
                         <ha-progress-button
                           .disabled=${!this._currentAddon.available}
                           @click=${this._installClicked}
-                          .iconPath=${mdiApplicationImport}
+                          .iconPath=${mdiDownload}
                         >
                           ${this.i18n.localize(
                             "ui.panel.config.apps.dashboard.install"
@@ -703,10 +714,7 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
                       this._uninstalling
                     }
                   >
-                    <ha-svg-icon
-                      slot="icon"
-                      .path=${mdiPackageVariantRemove}
-                    ></ha-svg-icon>
+                    <ha-svg-icon slot="icon" .path=${mdiDelete}></ha-svg-icon>
                     ${this.i18n.localize(
                       "ui.panel.config.apps.dashboard.uninstall"
                     )}
@@ -806,7 +814,16 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
             this._currentAddon.version
               ? html`
                   <wa-divider></wa-divider>
-                  <ha-row-item>
+                  <ha-list-item-switch
+                    wrap-supporting-text
+                    .disabled=${
+                      (systemManaged && !this.controlEnabled) ||
+                      this._uninstalling
+                    }
+                    @change=${this._startOnBootToggled}
+                    .checked=${this._currentAddon.boot === "auto"}
+                    haptic
+                  >
                     <span slot="headline">
                       ${this.i18n.localize(
                         "ui.panel.config.apps.dashboard.option.boot.title"
@@ -817,22 +834,21 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
                         "ui.panel.config.apps.dashboard.option.boot.description"
                       )}
                     </span>
-                    <ha-switch
-                      slot="end"
-                      .disabled=${
-                        (systemManaged && !this.controlEnabled) ||
-                        this._uninstalling
-                      }
-                      @change=${this._startOnBootToggled}
-                      .checked=${this._currentAddon.boot === "auto"}
-                      haptic
-                    ></ha-switch>
-                  </ha-row-item>
+                  </ha-list-item-switch>
 
                   ${
                     this._currentAddon.startup !== "once"
                       ? html`
-                          <ha-row-item>
+                          <ha-list-item-switch
+                            wrap-supporting-text
+                            .disabled=${
+                              (systemManaged && !this.controlEnabled) ||
+                              this._uninstalling
+                            }
+                            @change=${this._watchdogToggled}
+                            .checked=${this._currentAddon.watchdog || false}
+                            haptic
+                          >
                             <span slot="headline">
                               ${this.i18n.localize(
                                 "ui.panel.config.apps.dashboard.option.watchdog.title"
@@ -843,21 +859,20 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
                                 "ui.panel.config.apps.dashboard.option.watchdog.description"
                               )}
                             </span>
-                            <ha-switch
-                              slot="end"
-                              .disabled=${
-                                (systemManaged && !this.controlEnabled) ||
-                                this._uninstalling
-                              }
-                              @change=${this._watchdogToggled}
-                              .checked=${this._currentAddon.watchdog || false}
-                              haptic
-                            ></ha-switch>
-                          </ha-row-item>
+                          </ha-list-item-switch>
                         `
                       : nothing
                   }
-                  <ha-row-item>
+                  <ha-list-item-switch
+                    wrap-supporting-text
+                    .disabled=${
+                      (systemManaged && !this.controlEnabled) ||
+                      this._uninstalling
+                    }
+                    @change=${this._autoUpdateToggled}
+                    .checked=${this._currentAddon.auto_update}
+                    haptic
+                  >
                     <span slot="headline">
                       ${this.i18n.localize(
                         "ui.panel.config.apps.dashboard.option.auto_update.title"
@@ -868,22 +883,23 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
                         "ui.panel.config.apps.dashboard.option.auto_update.description"
                       )}
                     </span>
-                    <ha-switch
-                      slot="end"
-                      .disabled=${
-                        (systemManaged && !this.controlEnabled) ||
-                        this._uninstalling
-                      }
-                      @change=${this._autoUpdateToggled}
-                      .checked=${this._currentAddon.auto_update}
-                      haptic
-                    ></ha-switch>
-                  </ha-row-item>
+                  </ha-list-item-switch>
                   ${
                     !this._computeCannotIngressSidebar &&
                     this._currentAddon.ingress
                       ? html`
-                          <ha-row-item>
+                          <ha-list-item-switch
+                            wrap-supporting-text
+                            .disabled=${
+                              (systemManaged && !this.controlEnabled) ||
+                              this._uninstalling
+                            }
+                            @change=${this._panelToggled}
+                            .checked=${
+                              this._currentAddon.ingress_panel || false
+                            }
+                            haptic
+                          >
                             <span slot="headline">
                               ${this.i18n.localize(
                                 "ui.panel.config.apps.dashboard.option.ingress_panel.title"
@@ -894,26 +910,23 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
                                 "ui.panel.config.apps.dashboard.option.ingress_panel.description"
                               )}
                             </span>
-                            <ha-switch
-                              slot="end"
-                              .disabled=${
-                                (systemManaged && !this.controlEnabled) ||
-                                this._uninstalling
-                              }
-                              @change=${this._panelToggled}
-                              .checked=${
-                                this._currentAddon.ingress_panel || false
-                              }
-                              haptic
-                            ></ha-switch>
-                          </ha-row-item>
+                          </ha-list-item-switch>
                         `
                       : nothing
                   }
                   ${
                     this._computeUsesProtectedOptions
                       ? html`
-                          <ha-row-item>
+                          <ha-list-item-switch
+                            wrap-supporting-text
+                            .disabled=${
+                              (systemManaged && !this.controlEnabled) ||
+                              this._uninstalling
+                            }
+                            @change=${this._protectionToggled}
+                            .checked=${this._currentAddon.protected}
+                            haptic
+                          >
                             <span slot="headline">
                               ${this.i18n.localize(
                                 "ui.panel.config.apps.dashboard.option.protected.title"
@@ -924,17 +937,7 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
                                 "ui.panel.config.apps.dashboard.option.protected.description"
                               )}
                             </span>
-                            <ha-switch
-                              slot="end"
-                              .disabled=${
-                                (systemManaged && !this.controlEnabled) ||
-                                this._uninstalling
-                              }
-                              @change=${this._protectionToggled}
-                              .checked=${this._currentAddon.protected}
-                              haptic
-                            ></ha-switch>
-                          </ha-row-item>
+                          </ha-list-item-switch>
                         `
                       : nothing
                   }
@@ -944,7 +947,7 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
           ${
             this._currentAddon.version && this._currentAddon.state === "started"
               ? html`<wa-divider></wa-divider>
-                  <ha-row-item>
+                  <ha-row-item wrap-supporting-text>
                     <span slot="supporting-text">
                       ${this.i18n.localize(
                         "ui.panel.config.apps.dashboard.hostname"
@@ -1314,7 +1317,7 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
         dismissText: this.i18n.localize(
           "ui.panel.config.apps.dashboard.action_error.view_supervisor_logs"
         ),
-        cancel: () => navigate("/config/logs?provider=supervisor"),
+        cancel: () => this._showSupervisorLogs(),
       });
     }
     button.progress = false;
@@ -1490,19 +1493,16 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
             }
           )}
         </p>
-        <ha-formfield
-          .label=${html`<p>
+        <ha-switch
+          @change=${_removeConfigToggled}
+          .checked=${removeConfig}
+          haptic
+          ><p>
             ${this.i18n.localize(
               "ui.panel.config.apps.dashboard.uninstall_dialog.remove_config"
             )}
-          </p>`}
+          </p></ha-switch
         >
-          <ha-switch
-            @change=${_removeConfigToggled}
-            .checked=${removeConfig}
-            haptic
-          ></ha-switch>
-        </ha-formfield>
       `,
       confirmText: this.i18n.localize(
         "ui.panel.config.apps.dashboard.uninstall_dialog.uninstall"
@@ -1562,6 +1562,15 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
     }
   );
 
+  // Supervisor errors often only say "Check Supervisor logs for details".
+  private _showSupervisorLogs() {
+    showLogsDialog(this, {
+      provider: "supervisor",
+      title: this.i18n.localize("ui.panel.config.logs.supervisor_logs"),
+      filter: this.addon.slug,
+    });
+  }
+
   private _openUpdate() {
     showMoreInfoDialog(this, { entityId: this._updateEntityId! });
   }
@@ -1577,7 +1586,6 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
         .app {
           display: flex;
           gap: var(--ha-space-4);
-          max-width: 1200px;
         }
         .app.column {
           flex-direction: column;
@@ -1613,10 +1621,6 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
           font-weight: var(--ha-font-weight-medium);
           padding: var(--ha-space-3) var(--ha-space-4) 0;
           color: var(--ha-color-text-secondary);
-        }
-
-        .controls ha-row-item::part(supporting-text) {
-          white-space: normal;
         }
 
         .controls .content {
@@ -1689,8 +1693,7 @@ class SupervisorAppInfo extends MobileAwareMixin(LitElement) {
           margin-bottom: var(--ha-space-2);
         }
         ha-assist-chip {
-          --md-sys-color-primary: var(--text-primary-color);
-          --md-sys-color-on-surface: var(--text-primary-color);
+          --ha-assist-chip-label-text-color: var(--text-primary-color);
           --ha-assist-chip-filled-container-color: var(--primary-color);
         }
 

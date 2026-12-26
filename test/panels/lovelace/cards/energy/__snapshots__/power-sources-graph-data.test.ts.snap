@@ -1040,6 +1040,30 @@ exports[`generatePowerSourcesGraphData > appends current state when showing toda
       "type": "line",
       "z": 5,
     },
+    {
+      "animation": false,
+      "data": [
+        [
+          1704067200000,
+          0,
+        ],
+        [
+          1704153600000,
+          0,
+        ],
+      ],
+      "id": "zero-line",
+      "lineStyle": {
+        "color": "#727272",
+        "width": 1.5,
+      },
+      "silent": true,
+      "tooltip": {
+        "show": false,
+      },
+      "type": "line",
+      "z": 6,
+    },
   ],
   "end": 2024-01-02T00:00:00.000Z,
   "legendData": [
@@ -1051,6 +1075,7 @@ exports[`generatePowerSourcesGraphData > appends current state when showing toda
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.solar",
       "secondaryIds": [],
+      "value": "-800 W",
     },
     {
       "id": "grid",
@@ -1062,6 +1087,7 @@ exports[`generatePowerSourcesGraphData > appends current state when showing toda
       "secondaryIds": [
         "grid-negative",
       ],
+      "value": "1500 W",
     },
     {
       "id": "battery",
@@ -1073,6 +1099,7 @@ exports[`generatePowerSourcesGraphData > appends current state when showing toda
       "secondaryIds": [
         "battery-negative",
       ],
+      "value": "200 W",
     },
     {
       "id": "usage",
@@ -1080,6 +1107,7 @@ exports[`generatePowerSourcesGraphData > appends current state when showing toda
         "color": "#212121",
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.usage",
+      "value": "900 W",
     },
   ],
   "start": 2024-01-01T00:00:00.000Z,
@@ -2083,6 +2111,30 @@ exports[`generatePowerSourcesGraphData > does not append current state when not 
       "type": "line",
       "z": 5,
     },
+    {
+      "animation": false,
+      "data": [
+        [
+          1704067200000,
+          0,
+        ],
+        [
+          1704153600000,
+          0,
+        ],
+      ],
+      "id": "zero-line",
+      "lineStyle": {
+        "color": "#727272",
+        "width": 1.5,
+      },
+      "silent": true,
+      "tooltip": {
+        "show": false,
+      },
+      "type": "line",
+      "z": 6,
+    },
   ],
   "end": 2024-01-02T00:00:00.000Z,
   "legendData": [
@@ -2094,6 +2146,7 @@ exports[`generatePowerSourcesGraphData > does not append current state when not 
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.solar",
       "secondaryIds": [],
+      "value": undefined,
     },
     {
       "id": "grid",
@@ -2105,6 +2158,7 @@ exports[`generatePowerSourcesGraphData > does not append current state when not 
       "secondaryIds": [
         "grid-negative",
       ],
+      "value": "9999 W",
     },
     {
       "id": "battery",
@@ -2116,6 +2170,7 @@ exports[`generatePowerSourcesGraphData > does not append current state when not 
       "secondaryIds": [
         "battery-negative",
       ],
+      "value": undefined,
     },
     {
       "id": "usage",
@@ -2123,6 +2178,7 @@ exports[`generatePowerSourcesGraphData > does not append current state when not 
         "color": "#212121",
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.usage",
+      "value": "9999 W",
     },
   ],
   "start": 2024-01-01T00:00:00.000Z,
@@ -2139,8 +2195,8 @@ exports[`generatePowerSourcesGraphData > large multi-day 5-minute payload digest
     "start",
     "yAxisFractionDigits",
   ],
-  "numberCount": 48435,
-  "numberSum": "4.12394250245e+16",
+  "numberCount": 48441,
+  "numberSum": "4.12428343685e+16",
   "type": "object",
 }
 `;
@@ -3145,6 +3201,30 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid + solar + bat
       "type": "line",
       "z": 5,
     },
+    {
+      "animation": false,
+      "data": [
+        [
+          1704067200000,
+          0,
+        ],
+        [
+          1704153600000,
+          0,
+        ],
+      ],
+      "id": "zero-line",
+      "lineStyle": {
+        "color": "#727272",
+        "width": 1.5,
+      },
+      "silent": true,
+      "tooltip": {
+        "show": false,
+      },
+      "type": "line",
+      "z": 6,
+    },
   ],
   "end": 2024-01-02T00:00:00.000Z,
   "legendData": [
@@ -3156,6 +3236,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid + solar + bat
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.solar",
       "secondaryIds": [],
+      "value": undefined,
     },
     {
       "id": "grid",
@@ -3167,6 +3248,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid + solar + bat
       "secondaryIds": [
         "grid-negative",
       ],
+      "value": undefined,
     },
     {
       "id": "battery",
@@ -3178,6 +3260,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid + solar + bat
       "secondaryIds": [
         "battery-negative",
       ],
+      "value": undefined,
     },
     {
       "id": "usage",
@@ -3185,6 +3268,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid + solar + bat
         "color": "#212121",
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.usage",
+      "value": undefined,
     },
   ],
   "start": 2024-01-01T00:00:00.000Z,
@@ -3664,6 +3748,30 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid-only (hour) 1
       "type": "line",
       "z": 5,
     },
+    {
+      "animation": false,
+      "data": [
+        [
+          1704067200000,
+          0,
+        ],
+        [
+          1704153600000,
+          0,
+        ],
+      ],
+      "id": "zero-line",
+      "lineStyle": {
+        "color": "#727272",
+        "width": 1.5,
+      },
+      "silent": true,
+      "tooltip": {
+        "show": false,
+      },
+      "type": "line",
+      "z": 6,
+    },
   ],
   "end": 2024-01-02T00:00:00.000Z,
   "legendData": [
@@ -3677,6 +3785,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid-only (hour) 1
       "secondaryIds": [
         "grid-negative",
       ],
+      "value": undefined,
     },
     {
       "id": "usage",
@@ -3684,6 +3793,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for grid-only (hour) 1
         "color": "#212121",
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.usage",
+      "value": undefined,
     },
   ],
   "start": 2024-01-01T00:00:00.000Z,
@@ -4341,6 +4451,30 @@ exports[`generatePowerSourcesGraphData > matches snapshot for solar + battery, n
       "type": "line",
       "z": 5,
     },
+    {
+      "animation": false,
+      "data": [
+        [
+          1704067200000,
+          0,
+        ],
+        [
+          1704153600000,
+          0,
+        ],
+      ],
+      "id": "zero-line",
+      "lineStyle": {
+        "color": "#727272",
+        "width": 1.5,
+      },
+      "silent": true,
+      "tooltip": {
+        "show": false,
+      },
+      "type": "line",
+      "z": 6,
+    },
   ],
   "end": 2024-01-02T00:00:00.000Z,
   "legendData": [
@@ -4352,6 +4486,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for solar + battery, n
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.solar",
       "secondaryIds": [],
+      "value": undefined,
     },
     {
       "id": "battery",
@@ -4363,6 +4498,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for solar + battery, n
       "secondaryIds": [
         "battery-negative",
       ],
+      "value": undefined,
     },
     {
       "id": "usage",
@@ -4370,6 +4506,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot for solar + battery, n
         "color": "#212121",
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.usage",
+      "value": undefined,
     },
   ],
   "start": 2024-01-01T00:00:00.000Z,
@@ -5383,6 +5520,30 @@ exports[`generatePowerSourcesGraphData > matches snapshot with compare period 1`
       "type": "line",
       "z": 5,
     },
+    {
+      "animation": false,
+      "data": [
+        [
+          1704067200000,
+          0,
+        ],
+        [
+          1704153600000,
+          0,
+        ],
+      ],
+      "id": "zero-line",
+      "lineStyle": {
+        "color": "#727272",
+        "width": 1.5,
+      },
+      "silent": true,
+      "tooltip": {
+        "show": false,
+      },
+      "type": "line",
+      "z": 6,
+    },
   ],
   "end": 2024-01-02T00:00:00.000Z,
   "legendData": [
@@ -5394,6 +5555,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot with compare period 1`
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.solar",
       "secondaryIds": [],
+      "value": undefined,
     },
     {
       "id": "grid",
@@ -5405,6 +5567,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot with compare period 1`
       "secondaryIds": [
         "grid-negative",
       ],
+      "value": undefined,
     },
     {
       "id": "battery",
@@ -5416,6 +5579,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot with compare period 1`
       "secondaryIds": [
         "battery-negative",
       ],
+      "value": undefined,
     },
     {
       "id": "usage",
@@ -5423,6 +5587,7 @@ exports[`generatePowerSourcesGraphData > matches snapshot with compare period 1`
         "color": "#212121",
       },
       "name": "ui.panel.lovelace.cards.energy.power_graph.usage",
+      "value": undefined,
     },
   ],
   "start": 2024-01-01T00:00:00.000Z,

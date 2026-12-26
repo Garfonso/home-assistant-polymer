@@ -102,7 +102,12 @@ export class HaVoiceCommandDialog extends LitElement {
     }
 
     return html`
-      <ha-dialog .open=${this._open} @closed=${this._dialogClosed} flexcontent>
+      <ha-dialog
+        .open=${this._open}
+        .accessibleLabel=${this.hass.localize("ui.dialogs.voice_command.title")}
+        @closed=${this._dialogClosed}
+        flexcontent
+      >
         <ha-dialog-header slot="header">
           <ha-icon-button
             slot="navigationIcon"
@@ -191,7 +196,6 @@ export class HaVoiceCommandDialog extends LitElement {
             : this._pipeline
               ? html`
                   <ha-assist-chat
-                    .hass=${this.hass}
                     .pipeline=${this._pipeline}
                     .startListening=${this._startListening}
                     .initialPrompt=${this._prompt}
@@ -223,7 +227,7 @@ export class HaVoiceCommandDialog extends LitElement {
       return;
     }
     const { pipelines, preferred_pipeline } = await listAssistPipelines(
-      this.hass
+      this.hass.callWS
     );
     this._pipelines = pipelines;
     this._preferredPipeline = preferred_pipeline || undefined;

@@ -54,11 +54,27 @@ const cardKey = (card: Card): string =>
 
 const SPINNER = html`<div class="spinner"><ha-spinner></ha-spinner></div>`;
 
+/**
+ * @element hui-card-picker
+ *
+ * @summary Searchable grid of cards to pick from.
+ *
+ * @slot - Footer below the scrolling cards, e.g. an action bar.
+ *
+ * @cssprop --ha-card-picker-content-padding-bottom - Space at the end of the scrolling cards.
+ *
+ * @attr hide-clipboard - Hides the clipboard card, e.g. when the host offers its own paste action.
+ *
+ * @fires config-changed - Fired with the config of the picked card.
+ */
 @customElement("hui-card-picker")
 export class HuiCardPicker extends LitElement {
   @property({ attribute: false }) public hass?: HomeAssistant;
 
   @property({ attribute: false }) public suggestedCards?: string[];
+
+  @property({ type: Boolean, attribute: "hide-clipboard" })
+  public hideClipboard = false;
 
   @state()
   @storage({
@@ -205,6 +221,7 @@ export class HuiCardPicker extends LitElement {
     const energyCardsItems = this._energyCards(this._cards);
     const customCardsItems = this._customCards(this._cards);
     const manualCard = this._manualCard(this._cards);
+    const clipboard = this.hideClipboard ? undefined : this._clipboard;
 
     return html`
       <ha-input-search
@@ -248,7 +265,10 @@ export class HuiCardPicker extends LitElement {
                             }
                           </div>
                           <div class="cards-container">
-                            ${this._renderClipboardCard(this._clipboard, this.hass!.locale)}
+                            ${this._renderClipboardCard(
+                              clipboard,
+                              this.hass!.locale
+                            )}
                             ${repeat(
                               favoriteCards,
                               (cardElement: CardElement) =>
@@ -274,7 +294,7 @@ export class HuiCardPicker extends LitElement {
                             ${
                               favoriteCards.length === 0
                                 ? this._renderClipboardCard(
-                                    this._clipboard,
+                                    clipboard,
                                     this.hass!.locale
                                   )
                                 : nothing
@@ -299,7 +319,7 @@ export class HuiCardPicker extends LitElement {
                     ${
                       favoriteCards.length === 0 && suggestedCards.length === 0
                         ? this._renderClipboardCard(
-                            this._clipboard,
+                            clipboard,
                             this.hass!.locale
                           )
                         : nothing
@@ -347,6 +367,7 @@ export class HuiCardPicker extends LitElement {
         }
         <div class="cards-container">${this._renderCard(manualCard, true)}</div>
       </div>
+      <slot></slot>
     `;
   }
 
@@ -455,7 +476,7 @@ export class HuiCardPicker extends LitElement {
         return nothing;
       }
 
-      return html`<div class="card" tabindex="0">
+      return html`<div class="card">
         ${until(
           this._renderCardElement(
             {
@@ -486,7 +507,7 @@ export class HuiCardPicker extends LitElement {
     const favorite = this._favorites.includes(key);
 
     return html`
-      <div class="card ${classMap({ "full-width": wide })}" tabindex="0">
+      <div class="card ${classMap({ "full-width": wide })}">
         ${cardElement.element}
         <ha-icon-button
           class="favorite ${classMap({ selected: favorite })}"
@@ -638,27 +659,24 @@ export class HuiCardPicker extends LitElement {
       }
     }
 
-    // prevent tabbing to card
-    if (element) {
-      element.tabIndex = -1;
-    }
+    const title = customCard ? customCard.name || customCard.type : name;
+    const showPreview = !!element && element.tagName !== "HUI-ERROR-CARD";
 
     return html`
-      <div
+      <button
+        type="button"
         class="overlay"
+        aria-label=${title || type}
         @click=${this._cardPicked}
         .config=${cardConfig}
-      ></div>
-      <div class="card-header">
-        ${customCard ? customCard.name || customCard.type : name}
-      </div>
+      ></button>
+      <div class="card-header" aria-hidden="true">${title}</div>
       <div
-        class="preview ${classMap({
-          description: !element || element.tagName === "HUI-ERROR-CARD",
-        })}"
+        class="preview ${classMap({ description: !showPreview })}"
+        ?inert=${showPreview}
       >
         ${
-          element && element.tagName !== "HUI-ERROR-CARD"
+          showPreview
             ? element
             : customCard
               ? customCard.description ||
@@ -685,6 +703,7 @@ export class HuiCardPicker extends LitElement {
           flex: 1;
           min-height: 0;
           overflow: auto;
+          padding-bottom: var(--ha-card-picker-content-padding-bottom, 0px);
         }
 
         ha-input-search {
@@ -826,10 +845,21 @@ export class HuiCardPicker extends LitElement {
           height: 100%;
           z-index: 1;
           box-sizing: border-box;
+          margin: 0;
+          padding: 0;
+          border: none;
+          background: none;
+          cursor: pointer;
+          outline: none;
           border-radius: var(
             --ha-card-border-radius,
             var(--ha-border-radius-lg)
           );
+        }
+
+        .overlay:focus-visible {
+          outline: var(--wa-focus-ring);
+          outline-offset: calc(-1 * var(--wa-focus-ring-width));
         }
 
         .full-width {

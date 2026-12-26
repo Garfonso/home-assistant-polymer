@@ -1,5 +1,6 @@
+import type { ContextType } from "@lit/context";
 import "@home-assistant/webawesome/dist/components/popover/popover";
-import { mdiPlus, mdiTextureBox } from "@mdi/js";
+import { mdiPlaylistMinus, mdiPlus, mdiTextureBox } from "@mdi/js";
 import Fuse from "fuse.js";
 import type { HassServiceTarget } from "home-assistant-js-websocket";
 import type { PropertyValues } from "lit";
@@ -8,6 +9,7 @@ import { customElement, property, query, state } from "lit/decorators";
 import { styleMap } from "lit/directives/style-map";
 import memoizeOne from "memoize-one";
 import { consume } from "../common/decorators/consume";
+import { transform } from "../common/decorators/transform";
 import { ensureArray } from "../common/array/ensure-array";
 import type { HASSDomEvent } from "../common/dom/fire_event";
 import { fireEvent } from "../common/dom/fire_event";
@@ -21,7 +23,17 @@ import {
   type FloorComboBoxItem,
 } from "../data/area_floor_picker";
 import { getConfigEntries, type ConfigEntry } from "../data/config_entries";
-import { labelsContext } from "../data/context";
+import {
+  apiContext,
+  brandsAccessTokenContext,
+  configContext,
+  connectionContext,
+  internationalizationContext,
+  labelsContext,
+  registriesContext,
+  statesContext,
+  uiContext,
+} from "../data/context";
 import {
   deviceComboBoxKeys,
   getDevices,
@@ -42,11 +54,11 @@ import { getLabels, labelComboBoxKeys } from "../data/label/label_picker";
 import type { LabelRegistryEntry } from "../data/label/label_registry";
 import {
   getTargetComboBoxItemType,
+  type HassServiceTargetWithExclude,
   type TargetItem,
   type TargetType,
   type TargetTypeFloorless,
 } from "../data/target";
-import { SubscribeMixin } from "../mixins/subscribe-mixin";
 import { isHelperDomain } from "../panels/config/helpers/const";
 import { showHelperDetailDialog } from "../panels/config/helpers/show-dialog-helper-detail";
 import {
@@ -54,15 +66,33 @@ import {
   multiTermSortedSearch,
   type FuseWeightedKey,
 } from "../resources/fuseMultiTerm";
-import type { HomeAssistant, ValueChangedEvent } from "../types";
+import type {
+  HomeAssistant,
+  HomeAssistantUI,
+  ValueChangedEvent,
+} from "../types";
 import { brandsUrl } from "../util/brands-url";
 import type { HaDevicePickerDeviceFilterFunc } from "./device/ha-device-picker";
+import "./ha-button";
 import "./ha-generic-picker";
 import type { HaGenericPicker } from "./ha-generic-picker";
 import type { PickerComboBoxItem } from "./ha-picker-combo-box";
 import "./ha-svg-icon";
 import "./ha-tree-indicator";
+import "./list/ha-list-base";
 import "./target-picker/ha-target-picker-item-group";
+import "./target-picker/ha-target-picker-item-row";
+import { showTargetDetailsDialog } from "./target-picker/dialog/show-dialog-target-details";
+import { TargetExclusionsController } from "./target-picker/target-exclusions-controller";
+import {
+  addToExclude,
+  applyExclusionChanges,
+  hasIncludedTargets,
+  removeFromExclude,
+  TARGET_TYPES,
+  targetItemKey,
+  withExclude,
+} from "./target-picker/target-exclusions";
 
 const SEPARATOR = "________";
 const CREATE_ID = "___create-new-entity___";
@@ -74,10 +104,8 @@ const isTargetType = (value: string): value is TargetType =>
   value === "floor";
 
 @customElement("ha-target-picker")
-export class HaTargetPicker extends SubscribeMixin(LitElement) {
-  @property({ attribute: false }) public hass!: HomeAssistant;
-
-  @property({ attribute: false }) public value?: HassServiceTarget;
+export class HaTargetPicker extends LitElement {
+  @property({ attribute: false }) public value?: HassServiceTargetWithExclude;
 
   @property() public helper?: string;
 
@@ -117,7 +145,16 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
   @property({ type: Boolean, reflect: true }) public disabled = false;
 
+  /**
+   * Offer to exclude things from the target again, stored in `exclude`.
+   * Exclusions already in the value are shown either way.
+   */
+  @property({ type: Boolean, attribute: "allow-exclude" })
+  public allowExclude = false;
+
   @state() private _selectedSection?: TargetTypeFloorless;
+
+  @state() private _excludeSection?: TargetTypeFloorless;
 
   @state() private _replaceTarget?: TargetItem;
 
@@ -133,13 +170,60 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
   @consume({ context: labelsContext, subscribe: true })
   private _labelRegistry!: LabelRegistryEntry[];
 
+  @consume({ context: statesContext, subscribe: true })
+  private _states!: ContextType<typeof statesContext>;
+
+  @state()
+  @consume({ context: statesContext, subscribe: true })
+  @transform<HomeAssistant["states"], boolean>({
+    transformer: function (this: HaTargetPicker, states) {
+      return !!this._pendingEntityId && !!states?.[this._pendingEntityId];
+    },
+    watch: ["_pendingEntityId"],
+  })
+  private _pendingEntityLoaded = false;
+
+  @state()
+  @consume({ context: registriesContext, subscribe: true })
+  private _registries!: ContextType<typeof registriesContext>;
+
+  @state()
+  @consume({ context: internationalizationContext, subscribe: true })
+  private _i18n!: ContextType<typeof internationalizationContext>;
+
+  @state()
+  @consume({ context: uiContext, subscribe: true })
+  @transform<HomeAssistantUI, boolean | undefined>({
+    transformer: (ui) => ui?.themes?.darkMode,
+  })
+  private _darkMode?: boolean;
+
+  @consume({ context: configContext, subscribe: true })
+  private _config?: ContextType<typeof configContext>;
+
+  @consume({ context: apiContext, subscribe: true })
+  private _api?: ContextType<typeof apiContext>;
+
+  @consume({ context: connectionContext, subscribe: true })
+  private _connection?: ContextType<typeof connectionContext>;
+
+  @state()
+  @consume({ context: brandsAccessTokenContext, subscribe: true })
+  private _brandsAccessToken?: string;
+
   @query("ha-generic-picker") private _picker?: HaGenericPicker;
+
+  @query("ha-generic-picker.exclude") private _excludePicker?: HaGenericPicker;
 
   private _newTarget?: TargetItem;
 
+  private _exclusions = new TargetExclusionsController(this);
+
   private _getDevicesMemoized = memoizeOne(
     (
-      hass: HomeAssistant,
+      states: HomeAssistant["states"],
+      registries: ContextType<typeof registriesContext>,
+      i18n: ContextType<typeof internationalizationContext>,
       configEntryLookup: Record<string, ConfigEntry>,
       includeDomains?: string[],
       includeDeviceClasses?: string[],
@@ -149,7 +233,15 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       value?: string,
       idPrefix?: string
     ) =>
-      getDevices(hass, configEntryLookup, {
+      getDevices({
+        states,
+        areas: registries.areas,
+        devices: registries.devices,
+        entities: registries.entities,
+        localize: i18n.localize,
+        language: i18n.locale.language,
+        translationMetadata: i18n.translationMetadata,
+        configEntryLookup,
         includeDomains,
         includeDeviceClasses,
         deviceFilter,
@@ -165,7 +257,9 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
   private _getEntitiesMemoized = memoizeOne(
     (
-      hass: HomeAssistant,
+      states: HomeAssistant["states"],
+      registries: ContextType<typeof registriesContext>,
+      i18n: ContextType<typeof internationalizationContext>,
       includeDomains?: string[],
       excludeDomains?: string[],
       entityFilter?: HaEntityPickerEntityFilterFunc,
@@ -176,7 +270,15 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       value?: string,
       idPrefix?: string
     ) =>
-      getEntities(hass, {
+      getEntities({
+        states,
+        entities: registries.entities,
+        devices: registries.devices,
+        areas: registries.areas,
+        floors: registries.floors,
+        localize: i18n.localize,
+        language: i18n.language,
+        translationMetadata: i18n.translationMetadata,
         includeDomains,
         excludeDomains,
         entityFilter,
@@ -192,7 +294,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
   private _getAreasAndFloorsMemoized = memoizeOne(getAreasAndFloors);
 
   private get _showEntityId() {
-    return this.hass.userData?.showEntityIdPicker;
+    return this._config?.userData?.showEntityIdPicker;
   }
 
   private _fuseIndexes = {
@@ -212,25 +314,28 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
   @state() private _pendingEntityId?: string;
 
-  public willUpdate(changedProps: PropertyValues<this>) {
+  public willUpdate(changedProps: PropertyValues) {
     super.willUpdate(changedProps);
 
     if (!this.hasUpdated) {
       this._loadConfigEntries();
     }
 
+    const devices = this._registries?.devices;
     const devicesChanged =
-      changedProps.has("hass") &&
-      this.hass.devices !== changedProps.get("hass")?.devices;
+      changedProps.has("_registries") &&
+      devices !==
+        (
+          changedProps.get("_registries") as
+            ContextType<typeof registriesContext> | undefined
+        )?.devices;
     if (
       (changedProps.has("value") || devicesChanged) &&
-      this.hass &&
+      devices &&
       this._compositeSplits === undefined &&
       !this._loadingCompositeSplits &&
       this.value?.device_id &&
-      ensureArray(this.value.device_id).some(
-        (deviceId) => !this.hass.devices[deviceId]
-      )
+      ensureArray(this.value.device_id).some((deviceId) => !devices[deviceId])
     ) {
       // A referenced device is missing from the registry; it might be a legacy
       // composite device that was split. Fetch the split map to offer a fix.
@@ -238,11 +343,18 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
     }
 
     if (
-      this._pendingEntityId &&
-      changedProps.has("hass") &&
-      this.hass.states !== changedProps.get("hass")?.states &&
-      this.hass.states[this._pendingEntityId]
+      changedProps.has("value") ||
+      changedProps.has("allowExclude") ||
+      changedProps.has("primaryEntitiesOnly") ||
+      changedProps.has("deviceFilter") ||
+      changedProps.has("includeDomains") ||
+      changedProps.has("includeDeviceClasses") ||
+      changedProps.has("entityFilter")
     ) {
+      this._exclusions.resolve();
+    }
+
+    if (this._pendingEntityId && this._pendingEntityLoaded) {
       this._addTarget(this._pendingEntityId, "entity");
       this._pendingEntityId = undefined;
     }
@@ -270,18 +382,28 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       ? ensureArray(this.value?.label_id)
       : [];
 
+    const noEffect = this._exclusions.exclusions?.noEffect ?? [];
+    const unplaced = this._exclusions.unplaced;
+    const perTarget = this._exclusions.perTarget;
+
     if (
       !entityIds.length &&
       !deviceIds.length &&
       !areaIds.length &&
       !floorIds.length &&
-      !labelIds.length
+      !labelIds.length &&
+      !noEffect.length &&
+      !unplaced.length
     ) {
       return nothing;
     }
 
     return html`
-      <div class="item-groups">
+      <div
+        class="item-groups"
+        @remove-target-exclusion=${this._handleRemoveExclusion}
+        @open-target-details=${this._openDetails}
+      >
         ${
           entityIds.length
             ? html`
@@ -289,7 +411,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
                   @remove-target-item=${this._handleRemove}
                   @replace-target-item=${this._handleReplace}
                   type="entity"
-                  .hass=${this.hass}
+                  .exclusions=${perTarget}
                   .items=${{ entity: entityIds }}
                   .deviceFilter=${this.deviceFilter}
                   .entityFilter=${this.entityFilter}
@@ -310,7 +432,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
                   @replace-target-item=${this._handleReplace}
                   @migrate-target-item=${this._handleMigrate}
                   type="device"
-                  .hass=${this.hass}
+                  .exclusions=${perTarget}
                   .items=${{ device: deviceIds }}
                   .deviceFilter=${this.deviceFilter}
                   .entityFilter=${this.entityFilter}
@@ -331,7 +453,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
                   @remove-target-item=${this._handleRemove}
                   @replace-target-item=${this._handleReplace}
                   type="area"
-                  .hass=${this.hass}
+                  .exclusions=${perTarget}
                   .items=${{
                     floor: floorIds,
                     area: areaIds,
@@ -354,7 +476,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
                   @remove-target-item=${this._handleRemove}
                   @replace-target-item=${this._handleReplace}
                   type="label"
-                  .hass=${this.hass}
+                  .exclusions=${perTarget}
                   .items=${{ label: labelIds }}
                   .deviceFilter=${this.deviceFilter}
                   .entityFilter=${this.entityFilter}
@@ -367,7 +489,39 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
               `
             : nothing
         }
+        ${this._renderExclusionList(
+          "ui.components.target-picker.exclusions",
+          unplaced
+        )}
+        ${this._renderExclusionList(
+          "ui.components.target-picker.exclusions_no_effect",
+          noEffect
+        )}
       </div>
+    `;
+  }
+
+  private _renderExclusionList(
+    label:
+      | "ui.components.target-picker.exclusions"
+      | "ui.components.target-picker.exclusions_no_effect",
+    items: TargetItem[]
+  ) {
+    if (!items.length) {
+      return nothing;
+    }
+    return html`
+      <div class="exclusion-list-label">${this._i18n.localize(label)}</div>
+      <ha-list-base>
+        ${items.map(
+          (item) =>
+            html`<ha-target-picker-item-row
+              exclusion
+              .type=${item.type}
+              .itemId=${item.id}
+            ></ha-target-picker-item-row>`
+        )}
+      </ha-list-base>
     `;
   }
 
@@ -376,55 +530,239 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
   }
 
   private _renderPicker() {
-    const sections = [
-      {
-        id: "entity",
-        label: this.hass.localize("ui.components.target-picker.type.entities"),
-      },
-      {
-        id: "device",
-        label: this.hass.localize("ui.components.target-picker.type.devices"),
-      },
-      {
-        id: "area",
-        label: this.hass.localize("ui.components.target-picker.type.areas"),
-      },
-      "separator" as const,
-      {
-        id: "label",
-        label: this.hass.localize("ui.components.target-picker.type.labels"),
-      },
-    ];
+    const sections = this._sections();
+    const showExclude = this.allowExclude && hasIncludedTargets(this.value);
 
     return html`
-      <div class="add-target-wrapper">
+      <div
+        class=${showExclude ? "add-target-wrapper exclude-shown" : "add-target-wrapper"}
+      >
         <ha-generic-picker
-          .hass=${this.hass}
           popover-placement="bottom-start"
           .disabled=${this.disabled}
           .autofocus=${this.autofocus}
           .helper=${this.helper}
           .sections=${sections}
           .notFoundLabel=${this._noTargetFoundLabel}
-          .emptyLabel=${this.hass.localize(
+          .emptyLabel=${this._i18n.localize(
             "ui.components.target-picker.no_targets"
           )}
-          .sectionTitleFunction=${this._sectionTitleFunction}
           .selectedSection=${this._selectedSection}
           .popoverAnchor=${this._replaceTargetAnchor}
-          .rowRenderer=${this._renderRow}
+          .rowRenderer=${this._rowRenderer(this._brandsAccessToken)}
           .getItems=${this._getItems}
           @value-changed=${this._targetPicked}
           @picker-closed=${this._handlePickerClosed}
-          .addButtonLabel=${this.hass.localize(
+          .addButtonLabel=${this._i18n.localize(
             "ui.components.target-picker.add_target"
           )}
           .getAdditionalItems=${this._getAdditionalItems}
         >
         </ha-generic-picker>
+        ${
+          showExclude
+            ? html`
+                <ha-generic-picker
+                  class="exclude"
+                  popover-placement="bottom-start"
+                  .disabled=${this.disabled}
+                  .sections=${sections}
+                  .notFoundLabel=${this._noTargetFoundLabel}
+                  .emptyLabel=${this._i18n.localize(
+                    "ui.components.target-picker.no_targets"
+                  )}
+                  .selectedSection=${this._excludeSection}
+                  .rowRenderer=${this._rowRenderer(this._brandsAccessToken)}
+                  .getItems=${this._getExcludeItems}
+                  @value-changed=${this._excludePicked}
+                >
+                  <ha-button
+                    slot="field"
+                    size="s"
+                    appearance="plain"
+                    .disabled=${this.disabled}
+                    @click=${this._openExcludePicker}
+                  >
+                    <ha-svg-icon
+                      .path=${mdiPlaylistMinus}
+                      slot="start"
+                    ></ha-svg-icon>
+                    ${this._i18n.localize(
+                      "ui.components.target-picker.exclude_target"
+                    )}
+                  </ha-button>
+                </ha-generic-picker>
+              `
+            : nothing
+        }
       </div>
     `;
   }
+
+  private _sections() {
+    return [
+      {
+        id: "entity",
+        label: this._i18n.localize("ui.components.target-picker.type.entities"),
+      },
+      {
+        id: "device",
+        label: this._i18n.localize("ui.components.target-picker.type.devices"),
+      },
+      {
+        id: "area",
+        label: this._i18n.localize("ui.components.target-picker.type.areas"),
+      },
+      "separator" as const,
+      {
+        id: "label",
+        label: this._i18n.localize("ui.components.target-picker.type.labels"),
+      },
+    ];
+  }
+
+  // Without an exclude yet, what the target includes is only needed once the
+  // exclude picker opens, so it only offers what would take something out.
+  private async _openExcludePicker(ev: Event) {
+    this._excludePicker?.open(ev);
+    if (!this._exclusions.includedEntities) {
+      await this._exclusions.resolve({ force: true });
+      this._excludePicker?.refreshItems();
+    }
+  }
+
+  private _excludePicked(ev: ValueChangedEvent<string>) {
+    ev.stopPropagation();
+    const [rawType, id] = ev.detail.value.split(SEPARATOR);
+    if (!id || !isTargetType(rawType)) {
+      return;
+    }
+    const value = withExclude(
+      this.value,
+      addToExclude(this.value?.exclude, { type: rawType, id })
+    );
+    if (value) {
+      fireEvent(this, "value-changed", { value });
+    }
+  }
+
+  private _handleRemoveExclusion(
+    ev: HASSDomEvent<HASSDomEvents["remove-target-exclusion"]>
+  ) {
+    ev.stopPropagation();
+    fireEvent(this, "value-changed", {
+      value: withExclude(
+        this.value,
+        removeFromExclude(this.value?.exclude, ev.detail)
+      ),
+    });
+  }
+
+  private _openDetails(ev: HASSDomEvent<HASSDomEvents["open-target-details"]>) {
+    ev.stopPropagation();
+    const { type, id, title } = ev.detail;
+    const key = targetItemKey({ type, id });
+    const perTarget = this._exclusions.perTarget;
+    const exclusions = perTarget ? (perTarget[key] ?? []) : undefined;
+    const editable =
+      exclusions &&
+      this.allowExclude &&
+      !this.disabled &&
+      this._exclusions.complete;
+    showTargetDetailsDialog(this, {
+      title,
+      type,
+      itemId: id,
+      deviceFilter: this.deviceFilter,
+      entityFilter: this.entityFilter,
+      activeFilter: this.activeFilter,
+      includeDomains: this.includeDomains,
+      includeDeviceClasses: this.includeDeviceClasses,
+      primaryEntitiesOnly: this.primaryEntitiesOnly,
+      exclusions,
+      exclude: this.value?.exclude,
+      expandGroup: this._exclusions.expandGroup,
+      explainExclusion: editable
+        ? (item) => this._exclusions.explainExclusion(key, item)
+        : undefined,
+      exclusionsChanged: editable
+        ? (initial, current) => {
+            fireEvent(this, "value-changed", {
+              value: withExclude(
+                this.value,
+                applyExclusionChanges(this.value?.exclude, initial, current)
+              ),
+            });
+          }
+        : undefined,
+    });
+  }
+
+  // What the exclude picker hides along with its children: what is already
+  // excluded, and what is included except devices, whose child devices can
+  // still be excluded on their own (see `_excludePickerIncludedDevices`).
+  private _excludePickerHidden = memoizeOne(
+    (value?: HassServiceTargetWithExclude): HassServiceTarget => {
+      const hidden: HassServiceTarget = {};
+      TARGET_TYPES.forEach((type) => {
+        const key = `${type}_id` as const;
+        const ids = [
+          ...(key === "floor_id" || key === "device_id" || !value?.[key]
+            ? []
+            : ensureArray(value[key])),
+          ...(value?.exclude?.[key] ? ensureArray(value.exclude[key]) : []),
+        ];
+        if (ids.length) {
+          hidden[key] = ids;
+        }
+      });
+      return hidden;
+    }
+  );
+
+  private _excludePickerIncludedDevices = memoizeOne(
+    (value?: HassServiceTargetWithExclude): string[] | undefined =>
+      value?.device_id ? ensureArray(value.device_id) : undefined
+  );
+
+  // Only offers what overlaps with what the target includes.
+  private _excludeEntityFilter = memoizeOne(
+    (
+      entityFilter: HaEntityPickerEntityFilterFunc | undefined,
+      included: string[] | undefined
+    ): HaEntityPickerEntityFilterFunc | undefined => {
+      if (!included) {
+        return entityFilter;
+      }
+      const includedSet = new Set(included);
+      return (stateObj) =>
+        includedSet.has(stateObj.entity_id) &&
+        (!entityFilter || entityFilter(stateObj));
+    }
+  );
+
+  private _getExcludeItems = (searchString: string, section: string) => {
+    this._excludeSection = section as TargetTypeFloorless | undefined;
+
+    return this._getItemsMemoized(
+      this._i18n,
+      this._excludeEntityFilter(
+        this.entityFilter,
+        this._exclusions.includedEntities
+      ),
+      this.deviceFilter,
+      this.includeDomains,
+      this.includeDeviceClasses,
+      this._excludePickerHidden(this.value),
+      undefined,
+      searchString,
+      this._configEntryLookup,
+      this._states,
+      this._registries,
+      this._excludeSection,
+      this._excludePickerIncludedDevices(this.value)
+    );
+  };
 
   private _targetPicked(ev: ValueChangedEvent<string>) {
     ev.stopPropagation();
@@ -498,7 +836,9 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       currentTarget.id
     );
 
-    return this._addTargetToValue(valueWithoutCurrent, newTarget);
+    return this._withoutOrphanExclude(
+      this._addTargetToValue(valueWithoutCurrent, newTarget)
+    );
   }
 
   private _addTargetToValue(
@@ -515,14 +855,19 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       return value;
     }
 
-    return value
-      ? {
-          ...value,
-          [typeId]: value[typeId]
-            ? [...ensureArray(value[typeId]), target.id]
-            : target.id,
-        }
-      : { [typeId]: target.id };
+    if (!value) {
+      return { [typeId]: target.id };
+    }
+    const newValue = {
+      ...value,
+      [typeId]: value[typeId]
+        ? [...ensureArray(value[typeId]), target.id]
+        : target.id,
+    };
+    // Something added on purpose shouldn't stay excluded.
+    return newValue.exclude
+      ? withExclude(newValue, removeFromExclude(newValue.exclude, target))
+      : newValue;
   }
 
   private _createNewDomainElement = (domain: string) => {
@@ -530,7 +875,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       domain,
       dialogClosedCallback: (item) => {
         if (item.entityId) {
-          if (this.hass.states[item.entityId]) {
+          if (this._states?.[item.entityId]) {
             this._addTarget(item.entityId, "entity");
           } else {
             this._pendingEntityId = item.entityId;
@@ -543,7 +888,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
   private _handleRemove(ev: HASSDomEvent<HASSDomEvents["remove-target-item"]>) {
     const { type, id } = ev.detail;
     fireEvent(this, "value-changed", {
-      value: this._removeItem(this.value, type, id),
+      value: this._withoutOrphanExclude(this._removeItem(this.value, type, id)),
     });
   }
 
@@ -596,66 +941,28 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
     const newVal = ensureArray(value![typeId])!.filter(
       (val) => String(val) !== id
     );
-    if (newVal.length) {
-      return {
-        ...value,
-        [typeId]: newVal,
-      };
-    }
     const val = { ...value }!;
-    delete val[typeId];
-    if (Object.keys(val).length) {
-      return val;
+    if (newVal.length) {
+      val[typeId] = newVal;
+    } else {
+      delete val[typeId];
+    }
+    return val;
+  }
+
+  private _withoutOrphanExclude(value: this["value"]): this["value"] {
+    // An exclude on its own is not a target.
+    if (value && Object.keys(value).some((key) => key !== "exclude")) {
+      return value;
     }
     return undefined;
   }
-
-  private _sectionTitleFunction = ({
-    firstIndex,
-    lastIndex,
-    firstItem,
-    secondItem,
-    itemsCount,
-  }: {
-    firstIndex: number;
-    lastIndex: number;
-    firstItem: PickerComboBoxItem | string;
-    secondItem: PickerComboBoxItem | string;
-    itemsCount: number;
-  }) => {
-    if (
-      firstItem === undefined ||
-      secondItem === undefined ||
-      typeof firstItem === "string" ||
-      (typeof secondItem === "string" && secondItem !== "padding") ||
-      (firstIndex === 0 && lastIndex === itemsCount - 1)
-    ) {
-      return undefined;
-    }
-
-    const type = getTargetComboBoxItemType(firstItem as PickerComboBoxItem);
-    const translationType:
-      "areas" | "entities" | "devices" | "labels" | undefined =
-      type === "area" || type === "floor"
-        ? "areas"
-        : type === "entity"
-          ? "entities"
-          : type && type !== "empty"
-            ? `${type}s`
-            : undefined;
-
-    return translationType
-      ? this.hass.localize(
-          `ui.components.target-picker.type.${translationType}`
-        )
-      : undefined;
-  };
 
   private _getItems = (searchString: string, section: string) => {
     this._selectedSection = section as TargetTypeFloorless | undefined;
 
     return this._getItemsMemoized(
-      this.hass.localize,
+      this._i18n,
       this.entityFilter,
       this.deviceFilter,
       this.includeDomains,
@@ -664,13 +971,15 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       this._replaceTarget,
       searchString,
       this._configEntryLookup,
+      this._states,
+      this._registries,
       this._selectedSection
     );
   };
 
   private _getItemsMemoized = memoizeOne(
     (
-      localize: HomeAssistant["localize"],
+      i18n: ContextType<typeof internationalizationContext>,
       entityFilter: this["entityFilter"],
       deviceFilter: this["deviceFilter"],
       includeDomains: this["includeDomains"],
@@ -679,8 +988,13 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       replaceTarget: TargetItem | undefined,
       searchTerm: string,
       configEntryLookup: Record<string, ConfigEntry>,
-      filterType?: TargetTypeFloorless
+      states: HomeAssistant["states"],
+      registries: ContextType<typeof registriesContext>,
+      filterType?: TargetTypeFloorless,
+      // Hidden without hiding their child devices.
+      hiddenDeviceIds?: string[]
     ) => {
+      const localize = i18n.localize;
       const replacingEntityId =
         replaceTarget?.type === "entity" ? replaceTarget.id : undefined;
       const replacingDeviceId =
@@ -698,7 +1012,9 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
       if (!filterType || filterType === "entity") {
         let entityItems = this._getEntitiesMemoized(
-          this.hass,
+          states,
+          registries,
+          i18n,
           includeDomains,
           undefined,
           entityFilter,
@@ -746,20 +1062,26 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
         // A selected parent device already targets its children, so exclude
         // those children from the picker too (mirrors selecting a floor
         // removing its areas from the list).
-        const excludeDeviceIds = selectedDeviceIds
-          ? [
-              ...selectedDeviceIds,
-              ...Object.values(this.hass.devices)
-                .filter(
-                  (device) =>
-                    device.parent_device_id !== null &&
-                    selectedDeviceIds.includes(device.parent_device_id)
-                )
-                .map((device) => device.id),
-            ]
-          : undefined;
+        const excludeDeviceIds =
+          selectedDeviceIds || hiddenDeviceIds
+            ? [
+                ...(hiddenDeviceIds ?? []),
+                ...(selectedDeviceIds ?? []),
+                ...(selectedDeviceIds
+                  ? Object.values(registries.devices)
+                      .filter(
+                        (device) =>
+                          device.parent_device_id !== null &&
+                          selectedDeviceIds.includes(device.parent_device_id)
+                      )
+                      .map((device) => device.id)
+                  : []),
+              ]
+            : undefined;
         let deviceItems = this._getDevicesMemoized(
-          this.hass,
+          states,
+          registries,
+          i18n,
           configEntryLookup,
           includeDomains,
           includeDeviceClasses,
@@ -810,11 +1132,11 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
       if (!filterType || filterType === "area") {
         let areasAndFloors = this._getAreasAndFloorsMemoized(
-          this.hass.states,
-          this.hass.floors,
-          this.hass.areas,
-          this.hass.devices,
-          this.hass.entities,
+          states,
+          registries.floors,
+          registries.areas,
+          registries.devices,
+          registries.entities,
           memoizeOne((value: AreaFloorValue): string =>
             [value.type, value.id].join(SEPARATOR)
           ),
@@ -875,10 +1197,10 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
       if (!filterType || filterType === "label") {
         let labels = this._getLabelsMemoized(
-          this.hass.states,
-          this.hass.areas,
-          this.hass.devices,
-          this.hass.entities,
+          states,
+          registries.areas,
+          registries.devices,
+          registries.entities,
           this._labelRegistry,
           includeDomains,
           undefined,
@@ -939,30 +1261,32 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
     });
   }
 
-  private _getAdditionalItems = () => this._getCreateItems(this.createDomains);
+  private _getAdditionalItems = () =>
+    this._getCreateItems(this.createDomains, this._i18n.localize);
 
   private _getCreateItems = memoizeOne(
-    (createDomains: this["createDomains"]) => {
+    (
+      createDomains: this["createDomains"],
+      localize: ContextType<typeof internationalizationContext>["localize"]
+    ) => {
       if (!createDomains?.length) {
         return [];
       }
 
       return createDomains.map((domain) => {
-        const primary = this.hass.localize(
+        const primary = localize(
           "ui.components.entity.entity-picker.create_helper",
           {
             domain: isHelperDomain(domain)
-              ? this.hass.localize(`ui.panel.config.helpers.types.${domain}`)
-              : domainToName(this.hass.localize, domain),
+              ? localize(`ui.panel.config.helpers.types.${domain}`)
+              : domainToName(localize, domain),
           }
         );
 
         return {
           id: CREATE_ID + domain,
           primary: primary,
-          secondary: this.hass.localize(
-            "ui.components.entity.entity-picker.new_entity"
-          ),
+          secondary: localize("ui.components.entity.entity-picker.new_entity"),
           icon_path: mdiPlus,
         } satisfies EntityComboBoxItem;
       });
@@ -970,16 +1294,25 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
   );
 
   private async _loadConfigEntries() {
-    const configEntries = await getConfigEntries(this.hass);
+    if (!this._api) {
+      return;
+    }
+    const configEntries = await getConfigEntries(this._api);
     this._configEntryLookup = Object.fromEntries(
       configEntries.map((entry) => [entry.entry_id, entry])
     );
   }
 
   private async _loadCompositeSplits() {
+    if (!this._api || !this._connection) {
+      return;
+    }
     this._loadingCompositeSplits = true;
     try {
-      this._compositeSplits = await fetchDeviceCompositeSplits(this.hass);
+      this._compositeSplits = await fetchDeviceCompositeSplits(
+        this._connection.connection,
+        this._api.callWS
+      );
     } catch (_err) {
       this._compositeSplits = {};
     } finally {
@@ -998,16 +1331,24 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
         id: replacement,
       });
     }
-    fireEvent(this, "value-changed", { value });
+    fireEvent(this, "value-changed", {
+      value: this._withoutOrphanExclude(value),
+    });
   }
+
+  // A new renderer when the brands token arrives, so open lists redraw icons.
+  private _rowRenderer = memoizeOne(
+    (_brandsAccessToken: string | undefined) =>
+      (item: Parameters<HaTargetPicker["_renderRow"]>[0]) =>
+        this._renderRow(item)
+  );
 
   private _renderRow = (
     item:
       | PickerComboBoxItem
       | (FloorComboBoxItem & { last?: boolean | undefined })
       | EntityComboBoxItem
-      | DevicePickerItem,
-    index: number
+      | DevicePickerItem
   ) => {
     if (!item) {
       return nothing;
@@ -1021,8 +1362,8 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
       type === "device" && !!(item as DevicePickerItem).is_child;
     if (type === "area" || type === "floor" || isChildDeviceRow) {
       rtl = computeRTL(
-        this.hass.language,
-        this.hass.translationMetadata.translations
+        this._i18n.language,
+        this._i18n.translationMetadata.translations
       );
       hasFloor =
         type === "area" && !!(item as FloorComboBoxItem).area?.floor_id;
@@ -1034,14 +1375,11 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
     return html`
       <ha-combo-box-item
-        id=${`list-item-${index}`}
-        tabindex="-1"
-        .type=${type === "empty" ? "text" : "button"}
         class=${type === "empty" ? "empty" : ""}
         style=${
           ((item as FloorComboBoxItem).type === "area" && hasFloor) ||
           isChildDeviceRow
-            ? "--md-list-item-leading-space: var(--ha-space-12);"
+            ? "--ha-combo-box-item-padding-inline-start: var(--ha-space-12);"
             : ""
         }
       >
@@ -1091,9 +1429,9 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
                           {
                             domain: (item as DevicePickerItem).domain!,
                             type: "icon",
-                            darkOptimized: this.hass.themes.darkMode,
+                            darkOptimized: this._darkMode,
                           },
-                          this.hass.auth.data.hassUrl
+                          this._config?.auth?.data.hassUrl
                         )}
                       />
                     `
@@ -1139,7 +1477,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
   };
 
   private _noTargetFoundLabel = (search: string) =>
-    this.hass.localize("ui.components.target-picker.no_target_found", {
+    this._i18n.localize("ui.components.target-picker.no_target_found", {
       term: html`<b>‘${search}’</b>`,
     });
 
@@ -1147,7 +1485,7 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
     caseInsensitiveStringCompare(
       (entityA as PickerComboBoxItem).sorting_label!,
       (entityB as PickerComboBoxItem).sorting_label!,
-      this.hass?.locale.language ?? navigator.language
+      this._i18n?.locale.language ?? navigator.language
     );
 
   static styles = css`
@@ -1159,6 +1497,26 @@ export class HaTargetPicker extends SubscribeMixin(LitElement) {
 
     ha-generic-picker {
       width: 100%;
+    }
+
+    /* Side by side, both pickers shrink to their buttons. Their popovers
+       still take the full width, which the section chips need. */
+    .add-target-wrapper.exclude-shown {
+      flex-wrap: wrap;
+      gap: var(--ha-space-2);
+      container-type: inline-size;
+    }
+
+    .add-target-wrapper.exclude-shown ha-generic-picker {
+      width: auto;
+      --ha-generic-picker-width: max(100cqw, 250px);
+    }
+
+    .exclusion-list-label {
+      padding: var(--ha-space-1) var(--ha-space-2);
+      background-color: var(--ha-color-surface-low);
+      font-weight: var(--ha-font-weight-bold);
+      color: var(--secondary-text-color);
     }
 
     .item-groups {
@@ -1179,5 +1537,6 @@ declare global {
     "replace-target-item": TargetItem;
     "migrate-target-item": { id: string; replacements: string[] };
     "remove-target-group": string;
+    "remove-target-exclusion": TargetItem;
   }
 }

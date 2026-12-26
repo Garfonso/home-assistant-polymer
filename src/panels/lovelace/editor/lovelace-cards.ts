@@ -18,6 +18,10 @@ export const coreCards: Card[] = [
     showElement: true,
   },
   {
+    type: "date",
+    showElement: true,
+  },
+  {
     type: "entities",
     showElement: true,
   },
@@ -134,11 +138,18 @@ export const coreCards: Card[] = [
     type: "todo-list",
   },
   {
+    type: "timer-list",
+  },
+  {
     type: "heading",
     showElement: true,
   },
   {
     type: "shortcut",
+    showElement: true,
+  },
+  {
+    type: "alert",
     showElement: true,
   },
 ];
@@ -198,6 +209,14 @@ export const energyCards: Card[] = [
   },
   {
     type: "water-flow-sankey",
+    showElement: false,
+  },
+  {
+    type: "gas-sankey",
+    showElement: false,
+  },
+  {
+    type: "gas-flow-sankey",
     showElement: false,
   },
   {

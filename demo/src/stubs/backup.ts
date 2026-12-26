@@ -39,6 +39,7 @@ const backupInfo: BackupInfo = {
     },
   ],
   agent_errors: {},
+  agent_error_translations: {},
   last_attempted_automatic_backup: recent,
   last_completed_automatic_backup: recent,
   last_action_event: { manager_state: "idle" },
@@ -77,7 +78,7 @@ const backupConfig: BackupConfig = {
 const agentsInfo: BackupAgentsInfo = {
   agents: [
     { agent_id: "backup.local", name: "This device" },
-    { agent_id: "cloud.cloud", name: "Home Assistant Cloud" },
+    { agent_id: "cloud.cloud", name: "Home Assistant Link" },
   ],
 };
 
