@@ -191,18 +191,30 @@ class HaConfigInfo extends LitElement {
               }
             </ul>
           </ha-card>
-          <ha-card outlined class="ohf ${isDark ? "dark" : ""}">
-            <div>
-              ${this.hass.localize("ui.panel.config.info.proud_part_of")}
-            </div>
-            <a
-              href="https://www.openhomefoundation.org"
-              target="_blank"
-              rel="noreferrer"
-            >
-              <img src="/static/icons/ohf.svg" alt="Open Home Foundation" />
-            </a>
-          </ha-card>
+          ${
+            // IoB - "Proud part of Open Home Foundation" card removed (disabled, kept for merges)
+            false
+              ? html`
+                  <ha-card outlined class="ohf ${isDark ? "dark" : ""}">
+                    <div>
+                      ${this.hass.localize(
+                        "ui.panel.config.info.proud_part_of"
+                      )}
+                    </div>
+                    <a
+                      href="https://www.openhomefoundation.org"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <img
+                        src="/static/icons/ohf.svg"
+                        alt="Open Home Foundation"
+                      />
+                    </a>
+                  </ha-card>
+                `
+              : nothing
+          }
 
           <ha-card outlined class="pages">
             <ha-list-base>
